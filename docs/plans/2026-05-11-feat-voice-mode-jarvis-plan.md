@@ -299,10 +299,13 @@ spec/conversation_history_spec.rb  # already exists, add concurrency tests
   `spec/conversation_history_spec.rb` "thread safety" group.)
 - [x] `TurnLock#synchronize` is re-entrant on the same thread (no deadlock).
   (See `spec/turn_lock_spec.rb`.)
-- [ ] `bin/setup-voice` succeeds on a clean Ubuntu 24.04 with Python 3.10+.
-  Idempotent. **Script authored and content verified; full venv install
-  not exercised in this session (would download ~500 MB of Python deps).**
-  Run `./bin/setup-voice` once to validate end-to-end.
+- [x] `bin/setup-voice` succeeds on Ubuntu 22.04 (jammy) with Python 3.10.12.
+  Idempotent. Verified: created venv, upgraded pip, installed all 5 pinned
+  dependencies (openwakeword, silero-vad, faster-whisper, sounddevice,
+  numpy), sanity-checked the placeholder worker (`ready` event emitted).
+  Note: plan originally assumed Ubuntu 24.04; PipeWire AEC config in
+  Phase 6 may need a small adjustment for jammy — revisit when that
+  phase lands.
 - [x] `voice_worker/main.py` runs standalone (`python -u voice_worker/main.py`)
   and emits one `ready` JSON line then exits on stdin close. (Smoke-tested:
   `printf '{"action":"shutdown"}\n' | python3 -u voice_worker/main.py` →
