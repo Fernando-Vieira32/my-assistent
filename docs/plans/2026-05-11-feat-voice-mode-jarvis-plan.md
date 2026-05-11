@@ -330,14 +330,30 @@ voice_worker/tests/                # Python unit tests (pytest, optional — see
 
 **Manual verification (cannot be automated cheaply):**
 
-- [ ] Run `python -u voice_worker/main.py` in a terminal, speak "hey jarvis,
+- [x] Run `python -u voice_worker/main.py` in a terminal, speak "hey jarvis,
   que horas são", confirm sequence of stdout events: `ready` → `wake` →
-  `transcript {text: "que horas são"}`.
-- [ ] Say "hey jarvis" then stay silent: confirm `transcript {text: "",
-  no_speech_prob: > 0.6}` arrives within ~16 seconds (15 s VAD timeout +
-  ~1 s STT) — hallucination filter triggered.
-- [ ] Verify no false wake when speaking pt-BR conversationally without
-  the wake word for 60 s.
+  `transcript {text: "que horas são"}`. Verified end-to-end.
+- [x] Say "hey jarvis" then stay silent: turn is silently discarded with a
+  `# discarding turn: no speech within 3.0s after wake` log line (refined
+  from the original plan — discard before STT is cleaner than emitting an
+  empty transcript). Verified.
+- [x] No false wakes during normal pt-BR conversation. Verified across
+  several minutes of natural speech.
+
+**Out of scope additions discovered during manual verification (included in
+the same commit as polish, see `0a2d6dd`):**
+
+- [x] Audio chime (~200 ms, 660 → 880 Hz, fade in/out) plays ~1 s after
+  wake so the user knows the system is listening, without overlapping
+  the tail of their own "jarvis" utterance.
+- [x] Lookback buffer (~380 ms) prepended on `SPEECH_STARTED` so the
+  leading phoneme isn't clipped by Silero's detection latency.
+- [x] Hotwords bias for tech vocabulary so "ubuntu", "linux", "terminal",
+  etc. aren't rewritten as "mundo", "linho", etc.
+- [x] Whisper internal thresholds tightened plus pt-BR YouTube
+  hallucination patterns added to the deny-list.
+- [x] Whisper default model size raised from `small` to `medium` for
+  meaningful pt-BR accuracy improvement.
 
 ### Phase 3: Python Worker — Output Path
 
