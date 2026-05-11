@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
-# Sets up the Python virtual environment for the voice worker.
+# Sets up the Python virtual environment for the voice worker and
+# preloads the wake-word and STT models.
 # Idempotent: safe to re-run after pulling updates.
-#
-# Phase 1: creates venv and installs Python dependencies. Model downloads
-# (Whisper, openWakeWord, Piper) are added in later phases.
 
 set -euo pipefail
 
@@ -53,13 +51,47 @@ echo "Upgrading pip ..."
 echo "Installing Python dependencies from $REQUIREMENTS_FILE ..."
 "$VENV_DIR/bin/pip" install --requirement "$REQUIREMENTS_FILE" --quiet
 
-echo "Sanity check: launching placeholder worker ..."
-SANITY_OUTPUT="$(printf '{"action":"shutdown"}\n' | "$VENV_DIR/bin/python" -u "$WORKER_DIR/main.py" | head -1)"
-echo "  $SANITY_OUTPUT"
+echo "Verifying audio backend (sounddevice/PortAudio) ..."
+if ! AUDIO_ERR="$(PYTHONPATH="$WORKER_DIR" "$VENV_DIR/bin/python" -c "import audio_io" 2>&1)"; then
+  if echo "$AUDIO_ERR" | grep -qi portaudio; then
+    cat >&2 <<MSG
+Error: PortAudio runtime library is missing.
 
-if [[ "$SANITY_OUTPUT" != *'"event"'*'"ready"'* ]]; then
-  echo "Error: placeholder worker did not emit a 'ready' event." >&2
+On Debian/Ubuntu, install with:
+
+  sudo apt install libportaudio2
+
+Then re-run this script.
+MSG
+    exit 1
+  fi
+  echo "Audio backend check failed: $AUDIO_ERR" >&2
   exit 1
 fi
+echo "  ok"
+
+echo "Pre-loading audio/ML models (first run downloads ~300 MB; subsequent runs are instant)..."
+PYTHONPATH="$WORKER_DIR" "$VENV_DIR/bin/python" - <<'PY'
+import sys
+try:
+    from wake_word import OpenWakeWordEngine
+    from vad import SileroVad
+    from stt import WhisperTranscriber
+except Exception as exc:
+    print(f"Import failed: {exc}", file=sys.stderr)
+    sys.exit(1)
+
+print("  openWakeWord hey_jarvis ...", end=" ", flush=True)
+OpenWakeWordEngine()
+print("ok")
+
+print("  Silero VAD ...", end=" ", flush=True)
+SileroVad()
+print("ok")
+
+print("  faster-whisper small int8 ...", end=" ", flush=True)
+WhisperTranscriber()
+print("ok")
+PY
 
 echo "Voice worker setup complete."

@@ -1,52 +1,145 @@
-"""Voice worker — Phase 1 placeholder.
+"""Voice worker main loop — Phase 2 (input path).
 
-Long-running Python subprocess that the Ruby `VoiceListener` spawns to
-handle the local audio pipeline (wake-word detection, VAD, STT, TTS).
-Communicates with Ruby over stdin/stdout using one JSON object per line
-(NDJSON).
+State machine: IDLE → CAPTURING → IDLE. Listens to the microphone via
+AudioInput, detects "hey jarvis" via OpenWakeWordEngine, captures the
+following utterance bounded by SileroVad, transcribes via
+WhisperTranscriber, and emits one `transcript` event per turn on stdout.
 
-This Phase 1 build is a placeholder: it emits a single `ready` event and
-then waits for stdin to close (or a `shutdown` command). Real audio
-handling lands in Phase 2 onward — see
-`docs/plans/2026-05-11-feat-voice-mode-jarvis-plan.md`.
+TTS arrives in Phase 3; full Ruby integration in Phase 4.
 
-Run standalone for debugging:
+Run standalone (after `bin/setup-voice`):
 
     voice_worker/venv/bin/python -u voice_worker/main.py
+
+Shut down via Ctrl-D (stdin EOF) or `{"action":"shutdown"}` on stdin.
 """
 from __future__ import annotations
 
-import json
+import queue
 import sys
+import threading
+import time
+from enum import Enum
 from typing import Any
 
+from audio_io import AudioInput
+from events import emit, log, parse_command
+from stt import WhisperTranscriber
+from vad import SileroVad
+from wake_word import OpenWakeWordEngine
 
-def emit(event: str, **payload: Any) -> None:
-    """Emit one NDJSON event to stdout with a guaranteed flush."""
-    line = json.dumps({"event": event, **payload}, ensure_ascii=False)
-    sys.stdout.write(line + "\n")
-    sys.stdout.flush()
+CAPTURE_TIMEOUT_S = 15.0
+AUDIO_QUEUE_MAX = 50
+AUDIO_POLL_TIMEOUT_S = 0.1
 
 
-def parse_command(line: str) -> dict[str, Any] | None:
-    """Parse one NDJSON command line, ignoring blanks and log markers."""
-    stripped = line.strip()
-    if not stripped or stripped.startswith("#"):
-        return None
+class State(Enum):
+    IDLE = "idle"
+    CAPTURING = "capturing"
+
+
+def _drain_stdin(cmd_q: "queue.Queue[dict[str, Any]]") -> None:
+    """Daemon thread: forward stdin command lines into the queue, signal EOF."""
+    for line in sys.stdin:
+        cmd = parse_command(line)
+        if cmd is not None:
+            cmd_q.put(cmd)
+    cmd_q.put({"action": "shutdown"})
+
+
+def _load_modules() -> tuple[OpenWakeWordEngine, SileroVad, WhisperTranscriber] | None:
+    """Load wake/VAD/STT models. Emit a fatal error event on failure."""
     try:
-        return json.loads(stripped)
-    except json.JSONDecodeError:
+        log("loading models (first run may take a moment)")
+        wake = OpenWakeWordEngine()
+        vad = SileroVad()
+        stt = WhisperTranscriber()
+    except Exception as exc:  # noqa: BLE001 — surface any boot failure verbatim
+        emit("error", phase="boot", message=str(exc), recoverable=False)
         return None
+    return wake, vad, stt
+
+
+def _start_audio(audio_q: "queue.Queue[bytes]") -> AudioInput | None:
+    audio = AudioInput(audio_q)
+    try:
+        audio.start()
+    except Exception as exc:  # noqa: BLE001
+        emit("error", phase="audio_init", message=str(exc), recoverable=False)
+        return None
+    return audio
+
+
+def _shutdown_requested(cmd_q: "queue.Queue[dict[str, Any]]") -> bool:
+    try:
+        cmd = cmd_q.get_nowait()
+    except queue.Empty:
+        return False
+    return cmd.get("action") == "shutdown"
+
+
+def _emit_transcript(stt_result: Any) -> None:
+    payload: dict[str, Any] = {
+        "text": stt_result.text,
+        "no_speech_prob": round(stt_result.no_speech_prob, 3),
+        "duration_s": round(stt_result.duration_s, 2),
+    }
+    if stt_result.filtered_reason:
+        payload["filtered"] = stt_result.filtered_reason
+    emit("transcript", **payload)
 
 
 def main() -> int:
-    emit("ready", stt="placeholder", tts="placeholder", wake="placeholder")
-    for line in sys.stdin:
-        cmd = parse_command(line)
-        if cmd is None:
-            continue
-        if cmd.get("action") == "shutdown":
-            break
+    loaded = _load_modules()
+    if loaded is None:
+        return 1
+    wake, vad, stt = loaded
+
+    audio_q: "queue.Queue[bytes]" = queue.Queue(maxsize=AUDIO_QUEUE_MAX)
+    cmd_q: "queue.Queue[dict[str, Any]]" = queue.Queue()
+
+    threading.Thread(target=_drain_stdin, args=(cmd_q,), daemon=True).start()
+
+    audio = _start_audio(audio_q)
+    if audio is None:
+        return 1
+
+    emit("ready", stt=stt.description, tts="not_loaded", wake=f"openwakeword:{wake.model_name}")
+
+    state = State.IDLE
+    capture_buffer = bytearray()
+    capture_start = 0.0
+
+    try:
+        while True:
+            if _shutdown_requested(cmd_q):
+                break
+
+            try:
+                chunk = audio_q.get(timeout=AUDIO_POLL_TIMEOUT_S)
+            except queue.Empty:
+                continue
+
+            if state is State.IDLE:
+                score = wake.predict(chunk)
+                if score >= wake.threshold:
+                    emit("wake", score=round(score, 3))
+                    state = State.CAPTURING
+                    capture_buffer.clear()
+                    capture_start = time.monotonic()
+                    vad.reset()
+            else:  # State.CAPTURING
+                capture_buffer.extend(chunk)
+                ended = vad.process(chunk)
+                timed_out = (time.monotonic() - capture_start) > CAPTURE_TIMEOUT_S
+                if ended or timed_out:
+                    result = stt.transcribe(bytes(capture_buffer))
+                    _emit_transcript(result)
+                    state = State.IDLE
+                    capture_buffer.clear()
+    finally:
+        audio.stop()
+
     return 0
 
 
