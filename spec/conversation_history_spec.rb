@@ -42,4 +42,39 @@ RSpec.describe ConversationHistory do
     history.messages << { role: "user", content: "tampered" }
     expect(history.messages.size).to eq(1)
   end
+
+  describe "thread safety" do
+    it "preserves every push when many threads write concurrently" do
+      threads = Array.new(50) do |i|
+        Thread.new { history.push_user("msg-#{i}") }
+      end
+      threads.each(&:join)
+
+      expect(history.messages.size).to eq(50)
+      contents = history.messages.map { |m| m[:content] }.sort
+      expect(contents).to eq(Array.new(50) { |i| "msg-#{i}" }.sort)
+    end
+
+    it "serializes mixed push/reset operations without corruption" do
+      writer = Thread.new do
+        100.times { |i| history.push_user("w-#{i}") }
+      end
+      resetter = Thread.new do
+        10.times do
+          history.reset
+          Thread.pass
+        end
+      end
+      reader = Thread.new do
+        50.times do
+          history.messages
+          Thread.pass
+        end
+      end
+
+      [writer, resetter, reader].each(&:join)
+
+      expect(history.messages).to all include(:role, :content)
+    end
+  end
 end

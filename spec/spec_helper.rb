@@ -10,6 +10,7 @@ require "conversation_history"
 require "ollama_client"
 require "assistant"
 require "repl"
+require "turn_lock"
 
 RSpec.configure do |config|
   config.disable_monkey_patching!

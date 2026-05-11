@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Sets up the Python virtual environment for the voice worker.
+# Idempotent: safe to re-run after pulling updates.
+#
+# Phase 1: creates venv and installs Python dependencies. Model downloads
+# (Whisper, openWakeWord, Piper) are added in later phases.
+
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+WORKER_DIR="$REPO_ROOT/voice_worker"
+VENV_DIR="$WORKER_DIR/venv"
+REQUIREMENTS_FILE="$WORKER_DIR/requirements.txt"
+
+PYTHON_BIN="${PYTHON_BIN:-python3}"
+if ! command -v "$PYTHON_BIN" >/dev/null 2>&1; then
+  echo "Error: $PYTHON_BIN not found on PATH." >&2
+  exit 1
+fi
+
+if ! "$PYTHON_BIN" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)'; then
+  PY_VERSION="$("$PYTHON_BIN" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
+  echo "Error: Python 3.10+ required, found $PY_VERSION." >&2
+  exit 1
+fi
+
+if [ ! -d "$VENV_DIR" ]; then
+  echo "Creating virtualenv at $VENV_DIR ..."
+  "$PYTHON_BIN" -m venv "$VENV_DIR"
+fi
+
+echo "Upgrading pip ..."
+"$VENV_DIR/bin/pip" install --upgrade pip --quiet
+
+echo "Installing Python dependencies from $REQUIREMENTS_FILE ..."
+"$VENV_DIR/bin/pip" install --requirement "$REQUIREMENTS_FILE" --quiet
+
+echo "Sanity check: launching placeholder worker ..."
+SANITY_OUTPUT="$(printf '{"action":"shutdown"}\n' | "$VENV_DIR/bin/python" -u "$WORKER_DIR/main.py" | head -1)"
+echo "  $SANITY_OUTPUT"
+
+if [[ "$SANITY_OUTPUT" != *'"event"'*'"ready"'* ]]; then
+  echo "Error: placeholder worker did not emit a 'ready' event." >&2
+  exit 1
+fi
+
+echo "Voice worker setup complete."

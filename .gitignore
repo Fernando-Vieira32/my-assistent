@@ -6,3 +6,9 @@ tmp/
 .rspec_status
 coverage/
 .DS_Store
+
+# Voice worker — local-only state.
+voice_worker/venv/
+voice_worker/models/
+voice_worker/__pycache__/
+voice_worker/**/__pycache__/
