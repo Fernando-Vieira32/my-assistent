@@ -1,0 +1,8 @@
+.env
+.bundle/
+vendor/bundle/
+tmp/
+*.gem
+.rspec_status
+coverage/
+.DS_Store

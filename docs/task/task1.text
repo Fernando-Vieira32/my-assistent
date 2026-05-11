@@ -1,0 +1,85 @@
+Olá, quero construir um assistente virtual local que rode no meu computador Ubuntu utilizando Ollama e o modelo qwen3:14b.
+
+Objetivo inicial:
+Quero criar uma arquitetura simples baseada em:
+
+* um orquestrador principal em Ruby
+* tools escritas em Ruby
+* comunicação com o Ollama através da API HTTP local
+* suporte a tool calling
+
+O modelo instalado atualmente é:
+
+```bash
+ollama pull qwen3:14b
+```
+
+Quero que o sistema funcione assim:
+
+1. O usuário envia uma mensagem
+2. O orquestrador Ruby envia a mensagem para o Ollama
+3. O modelo decide se precisa chamar alguma tool
+4. O orquestrador Ruby executa a tool correspondente
+5. O resultado da tool volta para o modelo
+6. O modelo responde naturalmente ao usuário
+
+Quero também criar um Modelfile customizado para ensinar o modelo:
+
+* como usar as tools
+* quando usar cada tool
+* o formato esperado de resposta
+* que ele nunca deve inventar comandos inexistentes
+
+Pode utilizar esta documentação do Ollama Tool Calling como referência:
+https://docs.ollama.com/capabilities/tool-calling
+
+Requisitos importantes:
+
+* O projeto deve ser organizado e modular
+* As tools devem ser separadas em arquivos Ruby individuais
+* O orquestrador deve carregar as tools dinamicamente
+* O código deve ser limpo e escalável
+* Quero evitar execução arbitrária de shell
+* As tools devem ser controladas e explícitas
+
+Inicialmente quero implementar apenas duas tools básicas:
+
+1. abrir_navegador
+   Responsável por abrir o navegador padrão do Ubuntu em uma URL informada.
+
+Exemplo:
+
+* usuário: "abra o Google"
+* tool executa: abrir navegador
+
+2. atualizar_ubuntu
+   Responsável por executar:
+
+```bash
+sudo apt update
+```
+
+Quero que:
+
+* a tool capture a saída do terminal
+* retorne o resultado em texto
+* o modelo consiga interpretar o resultado
+
+Também quero:
+
+* exemplo completo do Modelfile
+* estrutura de pastas do projeto
+* código do orquestrador Ruby
+* implementação das duas tools
+* exemplo de chamada para a API do Ollama
+* exemplo do loop de tool calling
+* instruções para rodar o projeto
+
+Quero começar simples, mas com uma arquitetura preparada para crescer futuramente com:
+
+* comandos de voz
+* monitoramento do sistema
+* automações
+* memória
+* múltiplas tools
+* análise inteligente do computador

@@ -1,0 +1,21 @@
+#!/usr/bin/env ruby
+require "bundler/setup"
+require "dotenv/load"
+
+$LOAD_PATH.unshift(File.expand_path("../lib", __dir__))
+require "tool"
+require "tool_loader"
+require "tool_registry"
+require "conversation_history"
+require "ollama_client"
+require "assistant"
+require "repl"
+
+tools_dir = File.expand_path("../tools", __dir__)
+registry  = ToolRegistry.new(ToolLoader.new(tools_dir: tools_dir).load)
+assistant = Assistant.new(
+  client: OllamaClient.new,
+  registry: registry,
+  history: ConversationHistory.new
+)
+REPL.new(assistant).run

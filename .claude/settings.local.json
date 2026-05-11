@@ -1,0 +1,26 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(ruby --version)",
+      "Bash(bundle --version)",
+      "Bash(ollama --version)",
+      "Bash(ollama list *)",
+      "WebFetch(domain:docs.ollama.com)",
+      "Bash(mkdir -p /home/fernando/Desktop/my-assitent/docs/plans)",
+      "Bash(cp /home/fernando/.claude/plans/home-fernando-desktop-my-assitent-docs-zany-squirrel.md /home/fernando/Desktop/my-assitent/docs/plans/2026-05-11-feat-assistente-local-ollama-plan.md)",
+      "Bash(chmod 600 /home/fernando/Desktop/my-assitent/.env)",
+      "Bash(bundle install *)",
+      "Bash(ollama create *)",
+      "Bash(ollama run *)",
+      "Bash(chmod +x /home/fernando/Desktop/my-assitent/bin/assistant)",
+      "Bash(mkdir -p /home/fernando/Desktop/my-assitent/tools)",
+      "Bash(timeout 90 ./bin/assistant)",
+      "Bash(ruby *)",
+      "Bash(timeout 120 ./bin/assistant)",
+      "Bash(bundle exec *)",
+      "Bash(arecord -l)",
+      "Read(//home/fernando/www/**)",
+      "Read(//home/fernando/www/personal/**)"
+    ]
+  }
+}
