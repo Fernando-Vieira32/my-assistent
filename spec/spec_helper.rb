@@ -9,8 +9,12 @@ require "tool_registry"
 require "conversation_history"
 require "ollama_client"
 require "assistant"
-require "repl"
 require "turn_lock"
+require "voice_text_normalizer"
+require "voice_mirror"
+require "voice_worker"
+require "voice_listener"
+require "repl"
 
 RSpec.configure do |config|
   config.disable_monkey_patching!
