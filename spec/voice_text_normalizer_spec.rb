@@ -38,6 +38,23 @@ RSpec.describe VoiceTextNormalizer do
       expect(normalizer.normalize("# Título\nTexto")).not_to include("#")
     end
 
+    it "strips emojis so TTS does not vocalize 'party popper' / 'smiling face'" do
+      input = "Concluiu! 🎉 Deseja mais alguma coisa? 😊"
+      result = normalizer.normalize(input)
+      expect(result).not_to include("🎉")
+      expect(result).not_to include("😊")
+      expect(result).to include("Concluiu!")
+      expect(result).to include("Deseja mais alguma coisa?")
+    end
+
+    it "strips dingbat / misc-symbol emojis (✅ ⚠ etc.)" do
+      input = "Status: ✅ pronto, com ⚠ avisos."
+      result = normalizer.normalize(input)
+      expect(result).not_to include("✅")
+      expect(result).not_to include("⚠")
+      expect(result).to include("Status:")
+    end
+
     context "when text exceeds the character cap" do
       subject(:normalizer) { described_class.new(max_chars: 30) }
 

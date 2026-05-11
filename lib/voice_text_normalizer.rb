@@ -2,12 +2,27 @@
 # Single responsibility: take a free-form Markdown reply from the LLM
 # and produce a string that sounds reasonable when read aloud — strip
 # Markdown syntax characters that would be vocalized literally, drop
-# fenced code blocks (impossible to make sound natural), and truncate
-# long answers to the first paragraph plus a closing marker pointing
-# the user to the full text in the terminal.
+# emojis and other pictographs that TTS reads as their literal name
+# ("party popper", "smiling face"), drop fenced code blocks (impossible
+# to make sound natural), and truncate long answers to the first
+# paragraph plus a closing marker pointing the user to the full text
+# in the terminal.
 class VoiceTextNormalizer
   DEFAULT_MAX_CHARS = 400
   OVERFLOW_TRAILER = "Resposta completa no terminal.".freeze
+
+  # Emoji & pictograph ranges that TTS engines turn into ugly literal
+  # vocalizations. Drop them entirely before sending to Piper.
+  EMOJI_RE = Regexp.union(
+    /[\u{1F600}-\u{1F64F}]/, # emoticons
+    /[\u{1F300}-\u{1F5FF}]/, # misc symbols and pictographs
+    /[\u{1F680}-\u{1F6FF}]/, # transport and map
+    /[\u{1F1E0}-\u{1F1FF}]/, # regional indicator (flags)
+    /[\u{2600}-\u{26FF}]/,   # misc symbols
+    /[\u{2700}-\u{27BF}]/,   # dingbats
+    /[\u{1F900}-\u{1F9FF}]/, # supplemental symbols and pictographs
+    /[\u{1FA00}-\u{1FAFF}]/  # extended pictographs A & B
+  )
 
   def initialize(max_chars: DEFAULT_MAX_CHARS)
     @max_chars = max_chars
@@ -16,10 +31,14 @@ class VoiceTextNormalizer
   def normalize(text)
     return "" if text.nil?
 
-    truncate(strip_markdown(text))
+    truncate(strip_markdown(strip_emojis(text)))
   end
 
   private
+
+  def strip_emojis(text)
+    text.gsub(EMOJI_RE, " ")
+  end
 
   def strip_markdown(text)
     cleaned = text.dup
