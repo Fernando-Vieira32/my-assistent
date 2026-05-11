@@ -55,22 +55,35 @@ Expected sequence on stdout:
    {"event":"ready","stt":"faster-whisper:small:int8:pt","tts":"not_loaded","wake":"openwakeword:hey_jarvis"}
    ```
 
-2. Speak `"hey jarvis"` — a `wake` event arrives:
+2. Speak `"hey jarvis"` — a `wake` event arrives immediately, and ~1 s
+   later a short two-tone chime (~200 ms) plays through your speakers
+   signaling "I'm listening". The delay gives you time to finish saying
+   "jarvis" before the cue overlaps your voice.
 
    ```json
    {"event":"wake","score":0.81}
    ```
 
-3. Speak your utterance ("que horas são"), then stop. After ~600 ms of
-   silence (or up to 15 s if you keep going), a `transcript` event:
+3. After the chime, speak your utterance ("que horas são"), then stop.
+   After ~400 ms of silence (or up to 15 s if you keep going), a
+   `transcript` event:
 
    ```json
    {"event":"transcript","text":"que horas são","no_speech_prob":0.05,"duration_s":1.42}
    ```
 
 Empty transcripts (Whisper hallucinations on silence or near-silence) are
-filtered before reaching stdout — you'll see `"filtered":"too_short"`,
-`"high_no_speech_prob"`, or `"hallucination:<pattern>"`.
+filtered before reaching stdout. The `filtered` field in a transcript
+event names which rule caught it:
+
+| Reason | Meaning |
+|---|---|
+| `too_short` | Audio buffer shorter than `MIN_DURATION_S` (400 ms). |
+| `low_energy:<rms>` | RMS energy below `MIN_RMS_ENERGY` (~ambient noise, no real speech). |
+| `high_no_speech_prob` | Whisper itself reported low confidence that the segment is speech. |
+| `empty` / `punctuation_only` | Whisper produced no text or only punctuation. |
+| `wake_echo:<normalized>` | Transcript is EXACTLY the wake-word echo (e.g. just "Hey, Jarvis!"). |
+| `hallucination:<pattern>` | Known training-corpus hallucination (e.g. repeated "obrigado", "subscribe"). |
 
 Shut down with Ctrl-D (closes stdin) or by sending on stdin:
 
@@ -96,7 +109,10 @@ Shut down with Ctrl-D (closes stdin) or by sending on stdin:
 |---|---|---|---|
 | Wake-word threshold | `wake_word.OpenWakeWordEngine.DEFAULT_THRESHOLD` | 0.5 | Raise (e.g. 0.6) to cut false positives; lower (0.4) if it doesn't hear you. |
 | End-of-speech silence | `vad.SileroVad(min_silence_ms=…)` | 400 ms | Higher = more pause tolerance, more capture-end latency. |
-| Wake pre-roll discard | `main.WAKE_PRE_ROLL_DISCARD_S` | 0.6 s | Frames dropped right after wake detection so the tail of "hey jarvis" itself doesn't leak into the transcript. Reduce if the start of your utterance gets cut off. |
-| Capture timeout | `main.CAPTURE_TIMEOUT_S` | 15.0 s | Hard cap so a wake-word that never gets followed by speech doesn't hold forever. |
-| Whisper model size | `stt.WhisperTranscriber.DEFAULT_MODEL_SIZE` | `small` | `base` faster (~250 ms) but less accurate; `medium` slower (~5 s) more accurate. |
-| Hallucination patterns | `stt.HALLUCINATION_PATTERNS` | tuple of strings | Add common ghost transcripts you encounter. |
+| Wake cue delay | `main.WAKE_CUE_DELAY_S` | 1.0 s | How long after wake fires before the "I'm listening" chime plays. Tuned so the cue doesn't overlap the user still finishing "jarvis". |
+| Wake pre-roll discard | `main.WAKE_PRE_ROLL_DISCARD_S` | 1.4 s | Frames dropped right after wake detection. Covers the wake-word tail, the cue delay, and the cue itself so none of that leaks into the transcript. |
+| No-speech-after-wake timeout | `main.NO_SPEECH_AFTER_WAKE_TIMEOUT_S` | 3.0 s | If you say "hey jarvis" and then stay silent this long, the turn is discarded — no STT call. Raise if you want more thinking time before speaking. |
+| Capture timeout | `main.CAPTURE_TIMEOUT_S` | 15.0 s | Hard cap after speech actually started, so a runaway utterance doesn't hold forever. |
+| Whisper model size | `stt.WhisperTranscriber.DEFAULT_MODEL_SIZE` | `medium` | Drop to `small` for ~3x faster transcription at the cost of pt-BR accuracy on short utterances. |
+| Whisper hotwords | `stt.DEFAULT_HOTWORDS` | "ubuntu linux terminal navegador comando assistente" | Space-separated vocabulary boost. Unlike a prompt, hotwords don't bias the style or invent words on silence — they only raise the chance of recognizing these specific tokens. Add domain words you see being mis-transcribed. |
+| Hallucination patterns | `stt.HALLUCINATION_EMBEDDED_PATTERNS` + `WAKE_ECHO_PATTERNS` | tuples of strings | Add common ghost transcripts you encounter. Match is done on normalized (lowercase, no punctuation) form. |

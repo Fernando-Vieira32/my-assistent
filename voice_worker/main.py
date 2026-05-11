@@ -19,27 +19,44 @@ import queue
 import sys
 import threading
 import time
+from collections import deque
 from enum import Enum
+from threading import Timer
 from typing import Any
 
-from audio_io import AudioInput
+from audio_io import AudioInput, play_wake_cue
 from events import emit, log, parse_command
 from stt import WhisperTranscriber
-from vad import SileroVad
+from vad import SileroVad, VadEvent
 from wake_word import OpenWakeWordEngine
 
 CAPTURE_TIMEOUT_S = 15.0
 AUDIO_QUEUE_MAX = 50
 AUDIO_POLL_TIMEOUT_S = 0.1
-# Drop the first few hundred ms of audio after wake detection so the tail
-# of the wake word itself does not leak into the captured utterance and
-# get transcribed as "Jarvis" / "Jards" prefixed onto the user's speech.
-WAKE_PRE_ROLL_DISCARD_S = 0.6
+# Wait this long after wake detection before playing the "I'm listening"
+# chime. Wake typically fires mid-utterance, so a small delay lets the
+# user finish saying "jarvis" before the cue plays over their voice.
+WAKE_CUE_DELAY_S = 1.0
+# Drop audio after wake detection so the wake-word tail AND the cue
+# itself never leak into the captured utterance. Sized to cover the cue
+# delay (1.0 s) + cue length (~0.2 s) + a small buffer.
+WAKE_PRE_ROLL_DISCARD_S = 1.4
+# After wake, if the user stays silent this long, abort the turn without
+# calling STT. Prevents Whisper from hallucinating "hey jarvis" on the
+# silence (a common failure mode after the wake-word primes the audio).
+NO_SPEECH_AFTER_WAKE_TIMEOUT_S = 3.0
+# Silero VAD takes ~100-300 ms to report SPEECH_STARTED after the user
+# actually starts speaking, which clips the leading phonemes ("que" of
+# "que horas são" becomes "e horas"). Keep a rolling deque of the most
+# recent post-pre-roll chunks so we can prepend them once VAD fires —
+# 12 chunks * 32 ms/chunk ≈ 384 ms of pre-speech context.
+LOOKBACK_BUFFER_CHUNKS = 12
 
 
 class State(Enum):
     IDLE = "idle"
-    CAPTURING = "capturing"
+    AWAITING_SPEECH = "awaiting_speech"
+    RECORDING = "recording"
 
 
 def _drain_stdin(cmd_q: "queue.Queue[dict[str, Any]]") -> None:
@@ -112,7 +129,9 @@ def main() -> int:
 
     state = State.IDLE
     capture_buffer = bytearray()
-    capture_start = 0.0
+    lookback_buffer: deque[bytes] = deque(maxlen=LOOKBACK_BUFFER_CHUNKS)
+    wake_at = 0.0
+    speech_started_at = 0.0
 
     try:
         while True:
@@ -128,23 +147,47 @@ def main() -> int:
                 score = wake.predict(chunk)
                 if score >= wake.threshold:
                     emit("wake", score=round(score, 3))
-                    state = State.CAPTURING
+                    cue_timer = Timer(WAKE_CUE_DELAY_S, play_wake_cue)
+                    cue_timer.daemon = True
+                    cue_timer.start()
+                    state = State.AWAITING_SPEECH
                     capture_buffer.clear()
-                    capture_start = time.monotonic()
+                    lookback_buffer.clear()
+                    wake_at = time.monotonic()
                     vad.reset()
-            else:  # State.CAPTURING
-                elapsed = time.monotonic() - capture_start
-                if elapsed < WAKE_PRE_ROLL_DISCARD_S:
-                    # Still inside the wake-word's audio tail — drop the frame
-                    # so VAD does not see it and the buffer stays clean.
+            elif state is State.AWAITING_SPEECH:
+                elapsed_since_wake = time.monotonic() - wake_at
+                if elapsed_since_wake < WAKE_PRE_ROLL_DISCARD_S:
+                    # Drop the wake-word tail — neither VAD, buffer, nor
+                    # lookback see it.
                     continue
+                event = vad.process(chunk)
+                if event is VadEvent.SPEECH_STARTED:
+                    # Prepend the recent pre-speech chunks so VAD's detection
+                    # latency doesn't clip the leading phonemes of the word.
+                    capture_buffer.extend(b"".join(lookback_buffer))
+                    lookback_buffer.clear()
+                    capture_buffer.extend(chunk)
+                    speech_started_at = time.monotonic()
+                    state = State.RECORDING
+                elif elapsed_since_wake > (WAKE_PRE_ROLL_DISCARD_S + NO_SPEECH_AFTER_WAKE_TIMEOUT_S):
+                    log(f"discarding turn: no speech within {NO_SPEECH_AFTER_WAKE_TIMEOUT_S}s after wake")
+                    state = State.IDLE
+                    wake.reset()
+                    lookback_buffer.clear()
+                else:
+                    lookback_buffer.append(chunk)
+            else:  # State.RECORDING
                 capture_buffer.extend(chunk)
-                ended = vad.process(chunk)
-                if ended or elapsed > CAPTURE_TIMEOUT_S:
+                event = vad.process(chunk)
+                speech_elapsed = time.monotonic() - speech_started_at
+                if event is VadEvent.SPEECH_ENDED or speech_elapsed > CAPTURE_TIMEOUT_S:
                     result = stt.transcribe(bytes(capture_buffer))
                     _emit_transcript(result)
                     state = State.IDLE
                     capture_buffer.clear()
+                    lookback_buffer.clear()
+                    wake.reset()
     finally:
         audio.stop()
 

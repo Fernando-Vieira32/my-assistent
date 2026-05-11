@@ -36,6 +36,10 @@ class WakeWordEngine(abc.ABC):
     def threshold(self) -> float:
         """Score above which `predict` is considered a positive detection."""
 
+    @abc.abstractmethod
+    def reset(self) -> None:
+        """Clear the engine's internal state between turns."""
+
 
 class OpenWakeWordEngine(WakeWordEngine):
     DEFAULT_MODEL = "hey_jarvis"
@@ -59,3 +63,8 @@ class OpenWakeWordEngine(WakeWordEngine):
     @property
     def threshold(self) -> float:
         return self._threshold
+
+    def reset(self) -> None:
+        """Clear the model's internal prediction buffer (call on IDLE entry
+        so stale audio doesn't re-fire the next wake."""
+        self._model.reset()
