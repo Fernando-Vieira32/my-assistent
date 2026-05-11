@@ -24,8 +24,26 @@ if ! "$PYTHON_BIN" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) els
   exit 1
 fi
 
-if [ ! -d "$VENV_DIR" ]; then
+# Preflight: verify Python's venv module is actually usable.
+if ! "$PYTHON_BIN" -c 'import ensurepip' >/dev/null 2>&1; then
+  PY_MINOR="$("$PYTHON_BIN" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
+  cat >&2 <<MSG
+Error: Python's venv module is missing (ensurepip not available).
+
+On Debian/Ubuntu, install it with:
+
+  sudo apt install python${PY_MINOR}-venv
+
+Then re-run this script.
+MSG
+  exit 1
+fi
+
+# (Re)create the venv if missing OR broken (e.g. left half-built by a
+# previous failed run before python3-venv was installed).
+if [ ! -x "$VENV_DIR/bin/python" ]; then
   echo "Creating virtualenv at $VENV_DIR ..."
+  rm -rf "$VENV_DIR"
   "$PYTHON_BIN" -m venv "$VENV_DIR"
 fi
 

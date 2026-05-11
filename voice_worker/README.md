@@ -20,6 +20,17 @@ used only during one-time `bin/setup-voice` to download model files from
 public mirrors. See the "License & Network Audit" section of the plan for
 the full table.
 
+## System prerequisites
+
+Before running `bin/setup-voice`, install:
+
+```bash
+sudo apt install python3-venv libportaudio2 alsa-utils
+```
+
+(`python3-venv` is what provides the `venv` module; on some Ubuntu builds
+it ships as the version-specific `python3.10-venv` / `python3.12-venv`.)
+
 ## Run standalone (for debugging)
 
 After `bin/setup-voice` has provisioned the venv:
