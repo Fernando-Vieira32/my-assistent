@@ -293,14 +293,20 @@ spec/conversation_history_spec.rb  # already exists, add concurrency tests
 
 **Acceptance criteria:**
 
-- [ ] `bundle exec rake` is green.
-- [ ] Two threads pushing to `ConversationHistory` concurrently never corrupt
-  the array (test with `Thread.new × 50` racing on `push_user`).
-- [ ] `TurnLock#synchronize` is re-entrant on the same thread (no deadlock).
+- [x] `bundle exec rake` is green. (44 examples, 0 failures, 0 RuboCop offenses.)
+- [x] Two threads pushing to `ConversationHistory` concurrently never corrupt
+  the array (test with `Thread.new × 50` racing on `push_user`). (See
+  `spec/conversation_history_spec.rb` "thread safety" group.)
+- [x] `TurnLock#synchronize` is re-entrant on the same thread (no deadlock).
+  (See `spec/turn_lock_spec.rb`.)
 - [ ] `bin/setup-voice` succeeds on a clean Ubuntu 24.04 with Python 3.10+.
-  Idempotent.
-- [ ] `voice_worker/main.py` runs standalone (`python -u voice_worker/main.py`)
-  and emits one `ready` JSON line then exits on stdin close.
+  Idempotent. **Script authored and content verified; full venv install
+  not exercised in this session (would download ~500 MB of Python deps).**
+  Run `./bin/setup-voice` once to validate end-to-end.
+- [x] `voice_worker/main.py` runs standalone (`python -u voice_worker/main.py`)
+  and emits one `ready` JSON line then exits on stdin close. (Smoke-tested:
+  `printf '{"action":"shutdown"}\n' | python3 -u voice_worker/main.py` →
+  `{"event": "ready", "stt": "placeholder", ...}`.)
 
 ### Phase 2: Python Worker — Input Path
 
