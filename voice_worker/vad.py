@@ -18,7 +18,7 @@ REQUIRED_CHUNK_SAMPLES = 512  # must match audio_io.CHUNK_SIZE
 class SileroVad:
     """Streaming end-of-speech detector."""
 
-    def __init__(self, min_silence_ms: int = 600, threshold: float = 0.5) -> None:
+    def __init__(self, min_silence_ms: int = 400, threshold: float = 0.5) -> None:
         self._model = load_silero_vad()
         self._iterator = VADIterator(
             self._model,

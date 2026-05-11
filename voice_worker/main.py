@@ -31,6 +31,10 @@ from wake_word import OpenWakeWordEngine
 CAPTURE_TIMEOUT_S = 15.0
 AUDIO_QUEUE_MAX = 50
 AUDIO_POLL_TIMEOUT_S = 0.1
+# Drop the first few hundred ms of audio after wake detection so the tail
+# of the wake word itself does not leak into the captured utterance and
+# get transcribed as "Jarvis" / "Jards" prefixed onto the user's speech.
+WAKE_PRE_ROLL_DISCARD_S = 0.6
 
 
 class State(Enum):
@@ -129,10 +133,14 @@ def main() -> int:
                     capture_start = time.monotonic()
                     vad.reset()
             else:  # State.CAPTURING
+                elapsed = time.monotonic() - capture_start
+                if elapsed < WAKE_PRE_ROLL_DISCARD_S:
+                    # Still inside the wake-word's audio tail — drop the frame
+                    # so VAD does not see it and the buffer stays clean.
+                    continue
                 capture_buffer.extend(chunk)
                 ended = vad.process(chunk)
-                timed_out = (time.monotonic() - capture_start) > CAPTURE_TIMEOUT_S
-                if ended or timed_out:
+                if ended or elapsed > CAPTURE_TIMEOUT_S:
                     result = stt.transcribe(bytes(capture_buffer))
                     _emit_transcript(result)
                     state = State.IDLE

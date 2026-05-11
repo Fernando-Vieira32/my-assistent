@@ -95,7 +95,8 @@ Shut down with Ctrl-D (closes stdin) or by sending on stdin:
 | Knob | Where | Default | Effect |
 |---|---|---|---|
 | Wake-word threshold | `wake_word.OpenWakeWordEngine.DEFAULT_THRESHOLD` | 0.5 | Raise (e.g. 0.6) to cut false positives; lower (0.4) if it doesn't hear you. |
-| End-of-speech silence | `vad.SileroVad(min_silence_ms=…)` in `main.py` | 600 ms | Higher = more pause tolerance, more capture-end latency. |
+| End-of-speech silence | `vad.SileroVad(min_silence_ms=…)` | 400 ms | Higher = more pause tolerance, more capture-end latency. |
+| Wake pre-roll discard | `main.WAKE_PRE_ROLL_DISCARD_S` | 0.6 s | Frames dropped right after wake detection so the tail of "hey jarvis" itself doesn't leak into the transcript. Reduce if the start of your utterance gets cut off. |
 | Capture timeout | `main.CAPTURE_TIMEOUT_S` | 15.0 s | Hard cap so a wake-word that never gets followed by speech doesn't hold forever. |
 | Whisper model size | `stt.WhisperTranscriber.DEFAULT_MODEL_SIZE` | `small` | `base` faster (~250 ms) but less accurate; `medium` slower (~5 s) more accurate. |
 | Hallucination patterns | `stt.HALLUCINATION_PATTERNS` | tuple of strings | Add common ghost transcripts you encounter. |
