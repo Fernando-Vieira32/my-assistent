@@ -10,6 +10,28 @@ WORKER_DIR="$REPO_ROOT/voice_worker"
 VENV_DIR="$WORKER_DIR/venv"
 REQUIREMENTS_FILE="$WORKER_DIR/requirements.txt"
 
+MODELS_DIR="$WORKER_DIR/models"
+PIPER_DIR="$MODELS_DIR/piper"
+PIPER_BIN="$PIPER_DIR/piper"
+PIPER_VERSION="2023.11.14-2"
+PIPER_ARCH="$(uname -m)"
+case "$PIPER_ARCH" in
+  x86_64)  PIPER_ASSET="piper_linux_x86_64.tar.gz" ;;
+  aarch64) PIPER_ASSET="piper_linux_aarch64.tar.gz" ;;
+  armv7l)  PIPER_ASSET="piper_linux_armv7l.tar.gz" ;;
+  *)
+    echo "Error: unsupported architecture '$PIPER_ARCH' for Piper. Supported: x86_64, aarch64, armv7l." >&2
+    exit 1
+    ;;
+esac
+PIPER_ARCHIVE_URL="https://github.com/rhasspy/piper/releases/download/${PIPER_VERSION}/${PIPER_ASSET}"
+
+VOICES_DIR="$MODELS_DIR/voices"
+VOICE_NAME="pt_BR-faber-medium"
+VOICE_URL_BASE="https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/pt/pt_BR/faber/medium"
+VOICE_MODEL_PATH="$VOICES_DIR/${VOICE_NAME}.onnx"
+VOICE_CONFIG_PATH="$VOICE_MODEL_PATH.json"
+
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 if ! command -v "$PYTHON_BIN" >/dev/null 2>&1; then
   echo "Error: $PYTHON_BIN not found on PATH." >&2
@@ -70,6 +92,26 @@ MSG
 fi
 echo "  ok"
 
+mkdir -p "$MODELS_DIR" "$VOICES_DIR"
+
+if [ ! -x "$PIPER_BIN" ]; then
+  echo "Downloading Piper TTS binary (~40 MB) ..."
+  TMP_TAR="$(mktemp --suffix=.tar.gz)"
+  curl -L -f -sS -o "$TMP_TAR" "$PIPER_ARCHIVE_URL"
+  tar -xzf "$TMP_TAR" -C "$MODELS_DIR"
+  rm -f "$TMP_TAR"
+  if [ ! -x "$PIPER_BIN" ]; then
+    echo "Error: Piper extraction did not produce expected binary at $PIPER_BIN." >&2
+    exit 1
+  fi
+fi
+
+if [ ! -f "$VOICE_MODEL_PATH" ] || [ ! -f "$VOICE_CONFIG_PATH" ]; then
+  echo "Downloading Piper pt-BR voice $VOICE_NAME (~60 MB) ..."
+  curl -L -f -sS -o "$VOICE_MODEL_PATH" "${VOICE_URL_BASE}/${VOICE_NAME}.onnx"
+  curl -L -f -sS -o "$VOICE_CONFIG_PATH" "${VOICE_URL_BASE}/${VOICE_NAME}.onnx.json"
+fi
+
 echo "Pre-loading audio/ML models (first run downloads ~300 MB; subsequent runs are instant)..."
 PYTHONPATH="$WORKER_DIR" "$VENV_DIR/bin/python" - <<'PY'
 import sys
@@ -77,6 +119,7 @@ try:
     from wake_word import OpenWakeWordEngine
     from vad import SileroVad
     from stt import WhisperTranscriber
+    from tts import PiperSpeaker
 except Exception as exc:
     print(f"Import failed: {exc}", file=sys.stderr)
     sys.exit(1)
@@ -89,9 +132,21 @@ print("  Silero VAD ...", end=" ", flush=True)
 SileroVad()
 print("ok")
 
-print("  faster-whisper small int8 ...", end=" ", flush=True)
+print("  faster-whisper medium int8 ...", end=" ", flush=True)
 WhisperTranscriber()
 print("ok")
+
+print("  Piper pt_BR-faber-medium ...", end=" ", flush=True)
+PiperSpeaker()
+print("ok")
 PY
+
+echo "Piper synthesis sanity check ..."
+SYNTH_BYTES="$(echo "olá teste" | "$PIPER_BIN" --model "$VOICE_MODEL_PATH" --output-raw 2>/dev/null | wc -c)"
+if [ "$SYNTH_BYTES" -lt 1000 ]; then
+  echo "Error: Piper produced only $SYNTH_BYTES bytes of audio for a test phrase." >&2
+  exit 1
+fi
+echo "  generated ${SYNTH_BYTES} bytes of audio — ok"
 
 echo "Voice worker setup complete."

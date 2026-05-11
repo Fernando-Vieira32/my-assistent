@@ -6,11 +6,10 @@ Ruby over stdin/stdout using one JSON object per line (NDJSON).
 
 ## Status
 
-**Phase 2 (current):** input path works. Worker captures from the
-default microphone, listens for "hey jarvis", records the following
-utterance until Silero VAD reports silence, and transcribes via
-faster-whisper in pt-BR. TTS lands in Phase 3 and full Ruby integration
-in Phase 4.
+**Phase 3 (current):** input + output paths both work. Worker captures
+from the default microphone, listens for "hey jarvis", records and
+transcribes the user's utterance, and can synthesize text back to the
+speakers via Piper. Full Ruby integration lands in Phase 4.
 
 See `docs/plans/2026-05-11-feat-voice-mode-jarvis-plan.md` for the full
 roadmap, IPC protocol, and state machine.
@@ -85,6 +84,34 @@ event names which rule caught it:
 | `wake_echo:<normalized>` | Transcript is EXACTLY the wake-word echo (e.g. just "Hey, Jarvis!"). |
 | `hallucination:<pattern>` | Known training-corpus hallucination (e.g. repeated "obrigado", "subscribe"). |
 
+### Speaking (Phase 3)
+
+Type or pipe a `speak` command on stdin while the worker is running:
+
+```json
+{"action":"speak","text":"Olá. Como posso ajudar você?"}
+```
+
+Sequence emitted back:
+
+```json
+{"event":"speaking_start"}
+{"event":"speaking_end","aborted":false}
+```
+
+Long text is split on sentence boundaries (`.`, `!`, `?`, `;`, newline)
+so the first sentence starts playing while later ones are synthesized.
+
+To stop playback mid-utterance, send:
+
+```json
+{"action":"interrupt"}
+```
+
+The worker emits `speaking_end` with `"aborted":true`.
+
+### Shutdown
+
 Shut down with Ctrl-D (closes stdin) or by sending on stdin:
 
 ```json
@@ -100,7 +127,7 @@ Shut down with Ctrl-D (closes stdin) or by sending on stdin:
 | `wake_word.py` | 2 | `OpenWakeWordEngine` (pretrained `hey_jarvis` model). |
 | `vad.py` | 2 | `SileroVad` end-of-speech detector (512-sample frames). |
 | `stt.py` | 2 | `WhisperTranscriber` + hallucination filter. |
-| `tts.py` | 3 | Piper TTS playback (not yet implemented). |
+| `tts.py` | 3 | `PiperSpeaker`: subprocess-per-sentence synthesis, OutputStream playback, interrupt() from another thread. |
 | `events.py` | 1 → 2 | NDJSON framing helpers (`emit`, `log`, `parse_command`). |
 
 ## Tuning

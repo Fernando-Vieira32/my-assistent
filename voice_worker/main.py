@@ -20,6 +20,7 @@ import sys
 import threading
 import time
 from collections import deque
+from dataclasses import dataclass
 from enum import Enum
 from threading import Timer
 from typing import Any
@@ -27,6 +28,7 @@ from typing import Any
 from audio_io import AudioInput, play_wake_cue
 from events import emit, log, parse_command
 from stt import WhisperTranscriber
+from tts import PiperSpeaker
 from vad import SileroVad, VadEvent
 from wake_word import OpenWakeWordEngine
 
@@ -59,6 +61,13 @@ class State(Enum):
     RECORDING = "recording"
 
 
+@dataclass
+class WorkerState:
+    """Operational state shared between the command processor and shutdown."""
+
+    speak_thread: threading.Thread | None = None
+
+
 def _drain_stdin(cmd_q: "queue.Queue[dict[str, Any]]") -> None:
     """Daemon thread: forward stdin command lines into the queue, signal EOF."""
     for line in sys.stdin:
@@ -68,8 +77,10 @@ def _drain_stdin(cmd_q: "queue.Queue[dict[str, Any]]") -> None:
     cmd_q.put({"action": "shutdown"})
 
 
-def _load_modules() -> tuple[OpenWakeWordEngine, SileroVad, WhisperTranscriber] | None:
-    """Load wake/VAD/STT models. Emit a fatal error event on failure."""
+def _load_modules() -> tuple[OpenWakeWordEngine, SileroVad, WhisperTranscriber, PiperSpeaker | None] | None:
+    """Load wake/VAD/STT models, plus TTS if available. TTS failure is
+    non-fatal — the worker still serves the input pipeline without it.
+    Returns None if any of the mandatory modules fail."""
     try:
         log("loading models (first run may take a moment)")
         wake = OpenWakeWordEngine()
@@ -78,7 +89,14 @@ def _load_modules() -> tuple[OpenWakeWordEngine, SileroVad, WhisperTranscriber] 
     except Exception as exc:  # noqa: BLE001 — surface any boot failure verbatim
         emit("error", phase="boot", message=str(exc), recoverable=False)
         return None
-    return wake, vad, stt
+
+    try:
+        speaker: PiperSpeaker | None = PiperSpeaker()
+    except Exception as exc:  # noqa: BLE001
+        emit("error", phase="tts_boot", message=str(exc), recoverable=True)
+        log(f"tts unavailable: {exc}")
+        speaker = None
+    return wake, vad, stt, speaker
 
 
 def _start_audio(audio_q: "queue.Queue[bytes]") -> AudioInput | None:
@@ -91,12 +109,57 @@ def _start_audio(audio_q: "queue.Queue[bytes]") -> AudioInput | None:
     return audio
 
 
-def _shutdown_requested(cmd_q: "queue.Queue[dict[str, Any]]") -> bool:
-    try:
-        cmd = cmd_q.get_nowait()
-    except queue.Empty:
-        return False
-    return cmd.get("action") == "shutdown"
+def _process_commands(
+    cmd_q: "queue.Queue[dict[str, Any]]",
+    speaker: PiperSpeaker | None,
+    state: WorkerState,
+) -> bool:
+    """Drain pending commands from the queue. Returns True if shutdown
+    was requested. Speak/interrupt commands are dispatched to `speaker`
+    (or rejected if TTS is unavailable). The active speak thread is
+    tracked on `state` so shutdown can wait for it to emit speaking_end."""
+    while True:
+        try:
+            cmd = cmd_q.get_nowait()
+        except queue.Empty:
+            return False
+
+        action = cmd.get("action")
+        if action == "shutdown":
+            return True
+        if action == "speak":
+            text = (cmd.get("text") or "").strip()
+            if not text:
+                continue
+            if speaker is None:
+                emit("error", phase="speak", message="tts not loaded", recoverable=True)
+                continue
+            state.speak_thread = _start_speak(text, speaker)
+        elif action == "interrupt":
+            if speaker is not None:
+                speaker.interrupt()
+
+
+def _start_speak(text: str, speaker: PiperSpeaker) -> threading.Thread:
+    """Launch a daemon thread that synthesizes + plays, emitting
+    speaking_start before and speaking_end after. Returns the thread so
+    the caller can join it on shutdown."""
+    def run() -> None:
+        emit("speaking_start")
+        try:
+            aborted = speaker.speak(text)
+        except Exception as exc:  # noqa: BLE001
+            emit("error", phase="tts", message=str(exc), recoverable=True)
+            emit("speaking_end", aborted=True)
+            return
+        emit("speaking_end", aborted=aborted)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    return thread
+
+
+SHUTDOWN_TTS_JOIN_TIMEOUT_S = 2.0
 
 
 def _emit_transcript(stt_result: Any) -> None:
@@ -114,7 +177,7 @@ def main() -> int:
     loaded = _load_modules()
     if loaded is None:
         return 1
-    wake, vad, stt = loaded
+    wake, vad, stt, speaker = loaded
 
     audio_q: "queue.Queue[bytes]" = queue.Queue(maxsize=AUDIO_QUEUE_MAX)
     cmd_q: "queue.Queue[dict[str, Any]]" = queue.Queue()
@@ -125,17 +188,23 @@ def main() -> int:
     if audio is None:
         return 1
 
-    emit("ready", stt=stt.description, tts="not_loaded", wake=f"openwakeword:{wake.model_name}")
+    emit(
+        "ready",
+        stt=stt.description,
+        tts=speaker.description if speaker else "unavailable",
+        wake=f"openwakeword:{wake.model_name}",
+    )
 
     state = State.IDLE
     capture_buffer = bytearray()
     lookback_buffer: deque[bytes] = deque(maxlen=LOOKBACK_BUFFER_CHUNKS)
     wake_at = 0.0
     speech_started_at = 0.0
+    worker_state = WorkerState()
 
     try:
         while True:
-            if _shutdown_requested(cmd_q):
+            if _process_commands(cmd_q, speaker, worker_state):
                 break
 
             try:
@@ -189,9 +258,22 @@ def main() -> int:
                     lookback_buffer.clear()
                     wake.reset()
     finally:
+        _wait_for_tts_shutdown(speaker, worker_state)
         audio.stop()
 
     return 0
+
+
+def _wait_for_tts_shutdown(speaker: PiperSpeaker | None, worker_state: WorkerState) -> None:
+    """Give an in-flight speak() a brief window to emit speaking_end
+    cleanly. Without this, the daemon thread is killed when main exits
+    and the final event is lost."""
+    thread = worker_state.speak_thread
+    if thread is None or not thread.is_alive():
+        return
+    if speaker is not None:
+        speaker.interrupt()
+    thread.join(timeout=SHUTDOWN_TTS_JOIN_TIMEOUT_S)
 
 
 if __name__ == "__main__":
