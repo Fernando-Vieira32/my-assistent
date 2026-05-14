@@ -53,11 +53,17 @@ NO_SPEECH_AFTER_WAKE_TIMEOUT_S = 3.0
 # recent post-pre-roll chunks so we can prepend them once VAD fires —
 # 12 chunks * 32 ms/chunk ≈ 384 ms of pre-speech context.
 LOOKBACK_BUFFER_CHUNKS = 12
+# After Jarvis finishes speaking, keep listening for this long without
+# requiring another wake word. Lets users have a natural multi-turn
+# conversation. Silence past this window returns the worker to IDLE
+# and the next turn must be summoned by saying "hey jarvis" again.
+FOLLOWUP_WINDOW_S = 30.0
 
 
 class State(Enum):
     IDLE = "idle"
-    AWAITING_SPEECH = "awaiting_speech"
+    AWAITING_SPEECH = "awaiting_speech"     # post-wake, plays chime, discards wake-tail
+    AWAITING_FOLLOWUP = "awaiting_followup" # post-TTS, no chime, no pre-roll discard
     RECORDING = "recording"
 
 
@@ -66,6 +72,10 @@ class WorkerState:
     """Operational state shared between the command processor and shutdown."""
 
     speak_thread: threading.Thread | None = None
+    # Monotonic time after which the follow-up listening window expires.
+    # Set when TTS finishes; cleared when a new utterance starts recording
+    # or when an explicit wake word fires.
+    followup_deadline: float = 0.0
 
 
 def _drain_stdin(cmd_q: "queue.Queue[dict[str, Any]]") -> None:
@@ -134,16 +144,18 @@ def _process_commands(
             if speaker is None:
                 emit("error", phase="speak", message="tts not loaded", recoverable=True)
                 continue
-            state.speak_thread = _start_speak(text, speaker)
+            state.speak_thread = _start_speak(text, speaker, state)
         elif action == "interrupt":
             if speaker is not None:
                 speaker.interrupt()
 
 
-def _start_speak(text: str, speaker: PiperSpeaker) -> threading.Thread:
+def _start_speak(text: str, speaker: PiperSpeaker, state: WorkerState) -> threading.Thread:
     """Launch a daemon thread that synthesizes + plays, emitting
-    speaking_start before and speaking_end after. Returns the thread so
-    the caller can join it on shutdown."""
+    speaking_start before and speaking_end after. Opens a follow-up
+    listening window in `state.followup_deadline` so the worker can
+    continue the conversation without requiring another wake word.
+    Returns the thread so the caller can join it on shutdown."""
     def run() -> None:
         emit("speaking_start")
         try:
@@ -151,8 +163,10 @@ def _start_speak(text: str, speaker: PiperSpeaker) -> threading.Thread:
         except Exception as exc:  # noqa: BLE001
             emit("error", phase="tts", message=str(exc), recoverable=True)
             emit("speaking_end", aborted=True)
+            state.followup_deadline = time.monotonic() + FOLLOWUP_WINDOW_S
             return
         emit("speaking_end", aborted=aborted)
+        state.followup_deadline = time.monotonic() + FOLLOWUP_WINDOW_S
 
     thread = threading.Thread(target=run, daemon=True)
     thread.start()
@@ -213,6 +227,13 @@ def main() -> int:
                 continue
 
             if state is State.IDLE:
+                if time.monotonic() < worker_state.followup_deadline:
+                    log(f"opening follow-up window ({FOLLOWUP_WINDOW_S:.0f}s, no wake needed)")
+                    state = State.AWAITING_FOLLOWUP
+                    capture_buffer.clear()
+                    lookback_buffer.clear()
+                    vad.reset()
+                    continue
                 score = wake.predict(chunk)
                 if score >= wake.threshold:
                     emit("wake", score=round(score, 3))
@@ -223,6 +244,7 @@ def main() -> int:
                     capture_buffer.clear()
                     lookback_buffer.clear()
                     wake_at = time.monotonic()
+                    worker_state.followup_deadline = 0.0
                     vad.reset()
             elif state is State.AWAITING_SPEECH:
                 elapsed_since_wake = time.monotonic() - wake_at
@@ -239,10 +261,27 @@ def main() -> int:
                     capture_buffer.extend(chunk)
                     speech_started_at = time.monotonic()
                     state = State.RECORDING
+                    worker_state.followup_deadline = 0.0
                 elif elapsed_since_wake > (WAKE_PRE_ROLL_DISCARD_S + NO_SPEECH_AFTER_WAKE_TIMEOUT_S):
                     log(f"discarding turn: no speech within {NO_SPEECH_AFTER_WAKE_TIMEOUT_S}s after wake")
                     state = State.IDLE
                     wake.reset()
+                    lookback_buffer.clear()
+                else:
+                    lookback_buffer.append(chunk)
+            elif state is State.AWAITING_FOLLOWUP:
+                event = vad.process(chunk)
+                if event is VadEvent.SPEECH_STARTED:
+                    capture_buffer.extend(b"".join(lookback_buffer))
+                    lookback_buffer.clear()
+                    capture_buffer.extend(chunk)
+                    speech_started_at = time.monotonic()
+                    state = State.RECORDING
+                    worker_state.followup_deadline = 0.0
+                elif time.monotonic() >= worker_state.followup_deadline:
+                    log("follow-up window expired; next turn needs wake word")
+                    state = State.IDLE
+                    worker_state.followup_deadline = 0.0
                     lookback_buffer.clear()
                 else:
                     lookback_buffer.append(chunk)
