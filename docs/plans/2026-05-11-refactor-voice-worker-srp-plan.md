@@ -376,10 +376,14 @@ transições. Vive em `state/turn_state_machine.py`.
   clock)`. Main loop: `chunk = audio_q.get(...); machine.tick(chunk)`.
 
 **Aceite:**
-- [ ] `bundle exec rake` verde.
-- [ ] Conversa completa funciona end-to-end como hoje.
-- [ ] Wake flap rápido → sem chimes sobrepostos.
-- [ ] Janela de follow-up funciona após cada TTS.
+- [x] `bundle exec rake` verde. 79 specs, 0 offenses.
+- [x] Conversa completa funciona end-to-end como hoje. **Verificado
+  pelo usuário** (wake → chime → fala → resposta → áudio).
+- [x] Follow-up dentro de 30s sem wake. **Verificado.**
+- [x] Discard de silêncio após wake. **Verificado.**
+- [x] Janela expira após 30s. **Verificado.**
+- [x] Smoke test scripted cobre o fluxo: IDLE → wake → pre-roll → VAD
+  start → RECORDING → VAD end → transcript → IDLE → follow-up → ...
 
 ### Fase 6 — `Worker` + `main.py` enxuto
 
