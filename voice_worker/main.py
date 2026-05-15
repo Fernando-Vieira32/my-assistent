@@ -20,7 +20,6 @@ import sys
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
@@ -31,6 +30,7 @@ from audio.vad import SileroVad, VadEvent
 from audio.wake_word import OpenWakeWordEngine
 from ipc.events import emit, log, parse_command
 from state.followup_window import FollowupWindow
+from state.speaker_controller import SpeakerController
 from state.wake_cue_scheduler import WakeCueScheduler
 
 CAPTURE_TIMEOUT_S = 15.0
@@ -58,13 +58,6 @@ class State(Enum):
     AWAITING_SPEECH = "awaiting_speech"     # post-wake, plays chime, discards wake-tail
     AWAITING_FOLLOWUP = "awaiting_followup" # post-TTS, no chime, no pre-roll discard
     RECORDING = "recording"
-
-
-@dataclass
-class WorkerState:
-    """Operational state shared between the command processor and shutdown."""
-
-    speak_thread: threading.Thread | None = None
 
 
 def _drain_stdin(cmd_q: "queue.Queue[dict[str, Any]]") -> None:
@@ -110,14 +103,12 @@ def _start_audio(audio_q: "queue.Queue[bytes]") -> AudioInput | None:
 
 def _process_commands(
     cmd_q: "queue.Queue[dict[str, Any]]",
-    speaker: PiperSpeaker | None,
-    state: WorkerState,
-    followup_window: FollowupWindow,
+    speaker_ctl: SpeakerController,
 ) -> bool:
     """Drain pending commands from the queue. Returns True if shutdown
-    was requested. Speak/interrupt commands are dispatched to `speaker`
-    (or rejected if TTS is unavailable). The active speak thread is
-    tracked on `state` so shutdown can wait for it to emit speaking_end."""
+    was requested. Speak/interrupt commands are dispatched to the
+    `SpeakerController`, which handles the None-speaker case
+    internally."""
     while True:
         try:
             cmd = cmd_q.get_nowait()
@@ -129,45 +120,10 @@ def _process_commands(
             return True
         if action == "speak":
             text = (cmd.get("text") or "").strip()
-            if not text:
-                continue
-            if speaker is None:
-                emit("error", phase="speak", message="tts not loaded", recoverable=True)
-                continue
-            state.speak_thread = _start_speak(text, speaker, followup_window)
+            if text:
+                speaker_ctl.speak(text)
         elif action == "interrupt":
-            if speaker is not None:
-                speaker.interrupt()
-
-
-def _start_speak(
-    text: str,
-    speaker: PiperSpeaker,
-    followup_window: FollowupWindow,
-) -> threading.Thread:
-    """Launch a daemon thread that synthesizes + plays, emitting
-    speaking_start before and speaking_end after. Arms the follow-up
-    listening window so the worker can continue the conversation
-    without requiring another wake word. Returns the thread so the
-    caller can join it on shutdown."""
-    def run() -> None:
-        emit("speaking_start")
-        try:
-            aborted = speaker.speak(text)
-        except Exception as exc:  # noqa: BLE001
-            emit("error", phase="tts", message=str(exc), recoverable=True)
-            emit("speaking_end", aborted=True)
-            followup_window.arm()
-            return
-        emit("speaking_end", aborted=aborted)
-        followup_window.arm()
-
-    thread = threading.Thread(target=run, daemon=True)
-    thread.start()
-    return thread
-
-
-SHUTDOWN_TTS_JOIN_TIMEOUT_S = 2.0
+            speaker_ctl.interrupt()
 
 
 def _emit_transcript(stt_result: Any) -> None:
@@ -196,10 +152,14 @@ def main() -> int:
     if audio is None:
         return 1
 
+    followup_window = FollowupWindow()
+    cue_scheduler = WakeCueScheduler()
+    speaker_ctl = SpeakerController(speaker=speaker, followup=followup_window)
+
     emit(
         "ready",
         stt=stt.description,
-        tts=speaker.description if speaker else "unavailable",
+        tts=speaker_ctl.description,
         wake=f"openwakeword:{wake.model_name}",
     )
 
@@ -208,13 +168,10 @@ def main() -> int:
     lookback_buffer: deque[bytes] = deque(maxlen=LOOKBACK_BUFFER_CHUNKS)
     wake_at = 0.0
     speech_started_at = 0.0
-    worker_state = WorkerState()
-    followup_window = FollowupWindow()
-    cue_scheduler = WakeCueScheduler()
 
     try:
         while True:
-            if _process_commands(cmd_q, speaker, worker_state, followup_window):
+            if _process_commands(cmd_q, speaker_ctl):
                 break
 
             try:
@@ -291,22 +248,10 @@ def main() -> int:
                     lookback_buffer.clear()
                     wake.reset()
     finally:
-        _wait_for_tts_shutdown(speaker, worker_state)
+        speaker_ctl.drain()
         audio.stop()
 
     return 0
-
-
-def _wait_for_tts_shutdown(speaker: PiperSpeaker | None, worker_state: WorkerState) -> None:
-    """Give an in-flight speak() a brief window to emit speaking_end
-    cleanly. Without this, the daemon thread is killed when main exits
-    and the final event is lost."""
-    thread = worker_state.speak_thread
-    if thread is None or not thread.is_alive():
-        return
-    if speaker is not None:
-        speaker.interrupt()
-    thread.join(timeout=SHUTDOWN_TTS_JOIN_TIMEOUT_S)
 
 
 if __name__ == "__main__":

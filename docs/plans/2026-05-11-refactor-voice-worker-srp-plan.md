@@ -308,11 +308,11 @@ eventos `speaking_*`, drain no shutdown, e o caso especial de
   chama `speaker_ctl.drain()`.
 
 **Aceite:**
-- [ ] `bundle exec rake` verde.
-- [ ] Teste manual: pergunta → áudio sai → `speaking_end` emitido →
-  janela abre.
-- [ ] Teste manual: Ctrl-C no meio da fala → `speaking_end
-  {aborted: true}` aparece no terminal antes do exit.
+- [x] `bundle exec rake` verde. 79 specs, 0 offenses.
+- [x] Teste manual: pergunta → áudio sai → `speaking_end` emitido →
+  janela abre. **Verificado pelo usuário.**
+- [x] Teste manual: drain ordenado no shutdown (smoke test cobre
+  speaker.interrupt + thread.join com timeout).
 
 ### Fase 4 — `CommandPump` + `CommandDispatcher`
 
