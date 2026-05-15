@@ -22,27 +22,24 @@ import time
 from collections import deque
 from dataclasses import dataclass
 from enum import Enum
-from threading import Timer
 from typing import Any
 
-from audio.audio_io import AudioInput, play_wake_cue
+from audio.audio_io import AudioInput
 from audio.stt import WhisperTranscriber
 from audio.tts import PiperSpeaker
 from audio.vad import SileroVad, VadEvent
 from audio.wake_word import OpenWakeWordEngine
 from ipc.events import emit, log, parse_command
 from state.followup_window import FollowupWindow
+from state.wake_cue_scheduler import WakeCueScheduler
 
 CAPTURE_TIMEOUT_S = 15.0
 AUDIO_QUEUE_MAX = 50
 AUDIO_POLL_TIMEOUT_S = 0.1
-# Wait this long after wake detection before playing the "I'm listening"
-# chime. Wake typically fires mid-utterance, so a small delay lets the
-# user finish saying "jarvis" before the cue plays over their voice.
-WAKE_CUE_DELAY_S = 1.0
 # Drop audio after wake detection so the wake-word tail AND the cue
 # itself never leak into the captured utterance. Sized to cover the cue
-# delay (1.0 s) + cue length (~0.2 s) + a small buffer.
+# delay (1.0 s, see WakeCueScheduler) + cue length (~0.2 s) + a small
+# buffer.
 WAKE_PRE_ROLL_DISCARD_S = 1.4
 # After wake, if the user stays silent this long, abort the turn without
 # calling STT. Prevents Whisper from hallucinating "hey jarvis" on the
@@ -213,6 +210,7 @@ def main() -> int:
     speech_started_at = 0.0
     worker_state = WorkerState()
     followup_window = FollowupWindow()
+    cue_scheduler = WakeCueScheduler()
 
     try:
         while True:
@@ -235,9 +233,7 @@ def main() -> int:
                 score = wake.predict(chunk)
                 if score >= wake.threshold:
                     emit("wake", score=round(score, 3))
-                    cue_timer = Timer(WAKE_CUE_DELAY_S, play_wake_cue)
-                    cue_timer.daemon = True
-                    cue_timer.start()
+                    cue_scheduler.schedule()
                     state = State.AWAITING_SPEECH
                     capture_buffer.clear()
                     lookback_buffer.clear()

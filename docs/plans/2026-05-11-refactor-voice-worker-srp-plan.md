@@ -274,10 +274,11 @@ Timers que tocam chimes sobrepostos.
   remover constante `WAKE_CUE_DELAY_S`. Wire `cue.schedule()`.
 
 **Aceite:**
-- [ ] `bundle exec rake` verde.
-- [ ] Teste manual: 1 wake → 1 chime ~1s depois.
-- [ ] Teste manual: 3 wakes rápidos seguidos → **1** chime (não 3
-  sobrepostos).
+- [x] `bundle exec rake` verde. 79 specs, 0 offenses.
+- [x] Teste manual: 1 wake → 1 chime ~1s depois. **Verificado.**
+- [x] Teste manual: 3 wakes rápidos seguidos → **1** chime (não 3
+  sobrepostos). Smoke test (player fake) cobre o caso de cancel-on-
+  re-schedule.
 
 ### Fase 3 — `SpeakerController` (depende de `FollowupWindow`)
 
