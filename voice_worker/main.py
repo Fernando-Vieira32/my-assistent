@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import queue
 import sys
-import threading
 import time
 from collections import deque
 from enum import Enum
@@ -28,7 +27,9 @@ from audio.stt import WhisperTranscriber
 from audio.tts import PiperSpeaker
 from audio.vad import SileroVad, VadEvent
 from audio.wake_word import OpenWakeWordEngine
-from ipc.events import emit, log, parse_command
+from ipc.command_dispatcher import CommandDispatcher
+from ipc.command_pump import CommandPump
+from ipc.events import emit, log
 from state.followup_window import FollowupWindow
 from state.speaker_controller import SpeakerController
 from state.wake_cue_scheduler import WakeCueScheduler
@@ -58,15 +59,6 @@ class State(Enum):
     AWAITING_SPEECH = "awaiting_speech"     # post-wake, plays chime, discards wake-tail
     AWAITING_FOLLOWUP = "awaiting_followup" # post-TTS, no chime, no pre-roll discard
     RECORDING = "recording"
-
-
-def _drain_stdin(cmd_q: "queue.Queue[dict[str, Any]]") -> None:
-    """Daemon thread: forward stdin command lines into the queue, signal EOF."""
-    for line in sys.stdin:
-        cmd = parse_command(line)
-        if cmd is not None:
-            cmd_q.put(cmd)
-    cmd_q.put({"action": "shutdown"})
 
 
 def _load_modules() -> tuple[OpenWakeWordEngine, SileroVad, WhisperTranscriber, PiperSpeaker | None] | None:
@@ -101,29 +93,15 @@ def _start_audio(audio_q: "queue.Queue[bytes]") -> AudioInput | None:
     return audio
 
 
-def _process_commands(
-    cmd_q: "queue.Queue[dict[str, Any]]",
-    speaker_ctl: SpeakerController,
-) -> bool:
-    """Drain pending commands from the queue. Returns True if shutdown
-    was requested. Speak/interrupt commands are dispatched to the
-    `SpeakerController`, which handles the None-speaker case
-    internally."""
+def _drain_commands(pump: CommandPump, dispatcher: CommandDispatcher) -> bool:
+    """Pop all pending commands and dispatch each. Returns True if any
+    command requested shutdown, False otherwise."""
     while True:
-        try:
-            cmd = cmd_q.get_nowait()
-        except queue.Empty:
+        cmd = pump.next()
+        if cmd is None:
             return False
-
-        action = cmd.get("action")
-        if action == "shutdown":
+        if dispatcher.dispatch(cmd):
             return True
-        if action == "speak":
-            text = (cmd.get("text") or "").strip()
-            if text:
-                speaker_ctl.speak(text)
-        elif action == "interrupt":
-            speaker_ctl.interrupt()
 
 
 def _emit_transcript(stt_result: Any) -> None:
@@ -144,9 +122,6 @@ def main() -> int:
     wake, vad, stt, speaker = loaded
 
     audio_q: "queue.Queue[bytes]" = queue.Queue(maxsize=AUDIO_QUEUE_MAX)
-    cmd_q: "queue.Queue[dict[str, Any]]" = queue.Queue()
-
-    threading.Thread(target=_drain_stdin, args=(cmd_q,), daemon=True).start()
 
     audio = _start_audio(audio_q)
     if audio is None:
@@ -155,6 +130,9 @@ def main() -> int:
     followup_window = FollowupWindow()
     cue_scheduler = WakeCueScheduler()
     speaker_ctl = SpeakerController(speaker=speaker, followup=followup_window)
+    pump = CommandPump()
+    pump.start()
+    dispatcher = CommandDispatcher(speaker_ctl=speaker_ctl)
 
     emit(
         "ready",
@@ -171,7 +149,7 @@ def main() -> int:
 
     try:
         while True:
-            if _process_commands(cmd_q, speaker_ctl):
+            if _drain_commands(pump, dispatcher):
                 break
 
             try:

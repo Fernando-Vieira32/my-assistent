@@ -340,10 +340,12 @@ Extraem o `_drain_stdin` + `_process_commands` + ownership do `cmd_q`.
   `cmd = pump.next(); if cmd and dispatcher.dispatch(cmd): break`.
 
 **Aceite:**
-- [ ] `bundle exec rake` verde.
-- [ ] Nenhuma mudança de comportamento observável pelo lado Ruby.
-- [ ] Comando `speak` continua funcionando, `interrupt` corta TTS,
-  `shutdown` encerra limpo.
+- [x] `bundle exec rake` verde. 79 specs, 0 offenses.
+- [x] Nenhuma mudança de comportamento observável pelo lado Ruby.
+  **Verificado pelo usuário.**
+- [x] Comando `speak` continua funcionando, `interrupt` corta TTS,
+  `shutdown` encerra limpo. Smoke test (fake stream + fake controller)
+  cobre os 4 actions + unknown + texto vazio.
 
 ### Fase 5 — `TurnStateMachine` (a grande)
 
