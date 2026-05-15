@@ -222,13 +222,13 @@ mudança de lógica. Atualizar todos os imports em `main.py`. Adicionar
   via path absoluto (provavelmente nenhum precisa mudar, mas conferir).
 
 **Aceite:**
-- [ ] Subpastas criadas com `__init__.py` vazio.
-- [ ] `git mv` usado (não delete + create) — histórico preservado.
-- [ ] `python -m py_compile voice_worker/main.py` passa sem warnings
+- [x] Subpastas criadas com `__init__.py` vazio.
+- [x] `git mv` usado (não delete + create) — histórico preservado.
+- [x] `python -m py_compile voice_worker/main.py` passa sem warnings
   de import.
-- [ ] Teste manual: `./bin/assistant`, fala "hey jarvis, que horas
-  são?", áudio sai como hoje.
-- [ ] `bundle exec rake` verde (Ruby intocado).
+- [x] Teste manual: `./bin/assistant`, fala "hey jarvis, que horas
+  são?", áudio sai como hoje. **Verificado pelo usuário.**
+- [x] `bundle exec rake` verde (Ruby intocado). 79 specs, 0 offenses.
 
 ### Fase 1 — `FollowupWindow` (leaf, sem deps)
 
