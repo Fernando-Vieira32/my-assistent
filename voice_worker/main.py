@@ -1,9 +1,7 @@
 """Voice worker entry point.
 
-Bootstraps the audio pipeline + command pipeline + state machine and
-runs the main loop. All business logic lives in the audio/, ipc/, and
-state/ subpackages; this file is just the wiring root, symmetrical
-with `bin/assistant` on the Ruby side.
+Bootstrap the audio + IPC + state pipeline and run the Worker.
+Mirrors the Ruby-side `bin/assistant`: composition only, no logic.
 
 Run standalone (after `bin/setup-voice`):
 
@@ -28,15 +26,12 @@ from state.followup_window import FollowupWindow
 from state.speaker_controller import SpeakerController
 from state.turn_state_machine import TurnStateMachine
 from state.wake_cue_scheduler import WakeCueScheduler
-
-AUDIO_QUEUE_MAX = 50
-AUDIO_POLL_TIMEOUT_S = 0.1
+from worker import Worker
 
 
-def _load_modules() -> tuple[OpenWakeWordEngine, SileroVad, WhisperTranscriber, PiperSpeaker | None] | None:
-    """Load wake/VAD/STT models, plus TTS if available. TTS failure is
-    non-fatal — the worker still serves the input pipeline without it.
-    Returns None if any of the mandatory modules fail."""
+def build() -> Worker | None:
+    """Load models and wire all collaborators. Returns None on fatal
+    boot error (after emitting a structured `error` event)."""
     try:
         log("loading models (first run may take a moment)")
         wake = OpenWakeWordEngine()
@@ -52,78 +47,28 @@ def _load_modules() -> tuple[OpenWakeWordEngine, SileroVad, WhisperTranscriber, 
         emit("error", phase="tts_boot", message=str(exc), recoverable=True)
         log(f"tts unavailable: {exc}")
         speaker = None
-    return wake, vad, stt, speaker
 
-
-def _start_audio(audio_q: "queue.Queue[bytes]") -> AudioInput | None:
-    audio = AudioInput(audio_q)
-    try:
-        audio.start()
-    except Exception as exc:  # noqa: BLE001
-        emit("error", phase="audio_init", message=str(exc), recoverable=False)
-        return None
-    return audio
-
-
-def _drain_commands(pump: CommandPump, dispatcher: CommandDispatcher) -> bool:
-    """Pop all pending commands and dispatch each. Returns True if any
-    command requested shutdown."""
-    while True:
-        cmd = pump.next()
-        if cmd is None:
-            return False
-        if dispatcher.dispatch(cmd):
-            return True
-
-
-def main() -> int:
-    loaded = _load_modules()
-    if loaded is None:
-        return 1
-    wake, vad, stt, speaker = loaded
-
-    audio_q: "queue.Queue[bytes]" = queue.Queue(maxsize=AUDIO_QUEUE_MAX)
-
-    audio = _start_audio(audio_q)
-    if audio is None:
-        return 1
-
-    followup_window = FollowupWindow()
-    cue_scheduler = WakeCueScheduler()
-    speaker_ctl = SpeakerController(speaker=speaker, followup=followup_window)
+    audio_q: "queue.Queue[bytes]" = queue.Queue(maxsize=Worker.AUDIO_QUEUE_MAX)
+    followup = FollowupWindow()
+    cue = WakeCueScheduler()
+    speaker_ctl = SpeakerController(speaker=speaker, followup=followup)
     pump = CommandPump()
-    pump.start()
     dispatcher = CommandDispatcher(speaker_ctl=speaker_ctl)
-    machine = TurnStateMachine(
-        wake=wake,
-        vad=vad,
-        stt=stt,
-        cue=cue_scheduler,
-        followup=followup_window,
+    machine = TurnStateMachine(wake=wake, vad=vad, stt=stt, cue=cue, followup=followup)
+    audio = AudioInput(audio_q)
+
+    return Worker(
+        audio=audio,
+        audio_q=audio_q,
+        pump=pump,
+        dispatcher=dispatcher,
+        machine=machine,
+        speaker_ctl=speaker_ctl,
+        stt_description=stt.description,
+        wake_description=f"openwakeword:{wake.model_name}",
     )
-
-    emit(
-        "ready",
-        stt=stt.description,
-        tts=speaker_ctl.description,
-        wake=f"openwakeword:{wake.model_name}",
-    )
-
-    try:
-        while True:
-            if _drain_commands(pump, dispatcher):
-                break
-            try:
-                chunk = audio_q.get(timeout=AUDIO_POLL_TIMEOUT_S)
-            except queue.Empty:
-                continue
-            machine.tick(chunk)
-    finally:
-        speaker_ctl.drain()
-        audio.stop()
-
-    return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    worker = build()
+    sys.exit(1 if worker is None else worker.run())
