@@ -120,26 +120,31 @@ Shut down with Ctrl-D (closes stdin) or by sending on stdin:
 
 ## Layout
 
-| File | Phase | Responsibility |
-|---|---|---|
-| `main.py` | 1 → 2 | Event loop, state machine (IDLE ↔ CAPTURING). |
-| `audio_io.py` | 2 | `sounddevice.RawInputStream` mic capture into a queue. |
-| `wake_word.py` | 2 | `OpenWakeWordEngine` (pretrained `hey_jarvis` model). |
-| `vad.py` | 2 | `SileroVad` end-of-speech detector (512-sample frames). |
-| `stt.py` | 2 | `WhisperTranscriber` + hallucination filter. |
-| `tts.py` | 3 | `PiperSpeaker`: subprocess-per-sentence synthesis, OutputStream playback, interrupt() from another thread. |
-| `events.py` | 1 → 2 | NDJSON framing helpers (`emit`, `log`, `parse_command`). |
+Files are grouped by concern. Three subpackages plus the top-level
+entry point and (eventually) the composition root.
+
+| Path | Responsibility |
+|---|---|
+| `main.py` | Bootstrap + event loop + state machine. Will shrink during the ongoing SRP refactor. |
+| `audio/audio_io.py` | `sounddevice.RawInputStream` mic capture + `play_wake_cue` chime. |
+| `audio/wake_word.py` | `OpenWakeWordEngine` (pretrained `hey_jarvis` model). |
+| `audio/vad.py` | `SileroVad` end-of-speech detector (512-sample frames). |
+| `audio/stt.py` | `WhisperTranscriber` + hallucination filter. |
+| `audio/tts.py` | `PiperSpeaker`: subprocess-per-sentence synthesis, OutputStream playback, interrupt() from another thread. |
+| `ipc/events.py` | NDJSON framing helpers (`emit`, `log`, `parse_command`) — the Ruby ↔ Python contract. |
+| `state/` | (Reserved for the upcoming `TurnStateMachine`, `FollowupWindow`, `WakeCueScheduler`, `SpeakerController` classes.) |
+| `ipc/` | (Will also host the upcoming `CommandPump`, `CommandDispatcher`.) |
 
 ## Tuning
 
 | Knob | Where | Default | Effect |
 |---|---|---|---|
-| Wake-word threshold | `wake_word.OpenWakeWordEngine.DEFAULT_THRESHOLD` | 0.5 | Raise (e.g. 0.6) to cut false positives; lower (0.4) if it doesn't hear you. |
-| End-of-speech silence | `vad.SileroVad(min_silence_ms=…)` | 400 ms | Higher = more pause tolerance, more capture-end latency. |
+| Wake-word threshold | `audio.wake_word.OpenWakeWordEngine.DEFAULT_THRESHOLD` | 0.5 | Raise (e.g. 0.6) to cut false positives; lower (0.4) if it doesn't hear you. |
+| End-of-speech silence | `audio.vad.SileroVad(min_silence_ms=…)` | 400 ms | Higher = more pause tolerance, more capture-end latency. |
 | Wake cue delay | `main.WAKE_CUE_DELAY_S` | 1.0 s | How long after wake fires before the "I'm listening" chime plays. Tuned so the cue doesn't overlap the user still finishing "jarvis". |
 | Wake pre-roll discard | `main.WAKE_PRE_ROLL_DISCARD_S` | 1.4 s | Frames dropped right after wake detection. Covers the wake-word tail, the cue delay, and the cue itself so none of that leaks into the transcript. |
 | No-speech-after-wake timeout | `main.NO_SPEECH_AFTER_WAKE_TIMEOUT_S` | 3.0 s | If you say "hey jarvis" and then stay silent this long, the turn is discarded — no STT call. Raise if you want more thinking time before speaking. |
 | Capture timeout | `main.CAPTURE_TIMEOUT_S` | 15.0 s | Hard cap after speech actually started, so a runaway utterance doesn't hold forever. |
-| Whisper model size | `stt.WhisperTranscriber.DEFAULT_MODEL_SIZE` | `medium` | Drop to `small` for ~3x faster transcription at the cost of pt-BR accuracy on short utterances. |
-| Whisper hotwords | `stt.DEFAULT_HOTWORDS` | "ubuntu linux terminal navegador comando assistente" | Space-separated vocabulary boost. Unlike a prompt, hotwords don't bias the style or invent words on silence — they only raise the chance of recognizing these specific tokens. Add domain words you see being mis-transcribed. |
-| Hallucination patterns | `stt.HALLUCINATION_EMBEDDED_PATTERNS` + `WAKE_ECHO_PATTERNS` | tuples of strings | Add common ghost transcripts you encounter. Match is done on normalized (lowercase, no punctuation) form. |
+| Whisper model size | `audio.stt.WhisperTranscriber.DEFAULT_MODEL_SIZE` | `medium` | Drop to `small` for ~3x faster transcription at the cost of pt-BR accuracy on short utterances. |
+| Whisper hotwords | `audio.stt.DEFAULT_HOTWORDS` | "ubuntu linux terminal navegador comando assistente" | Space-separated vocabulary boost. Unlike a prompt, hotwords don't bias the style or invent words on silence — they only raise the chance of recognizing these specific tokens. Add domain words you see being mis-transcribed. |
+| Hallucination patterns | `audio.stt.HALLUCINATION_EMBEDDED_PATTERNS` + `WAKE_ECHO_PATTERNS` | tuples of strings | Add common ghost transcripts you encounter. Match is done on normalized (lowercase, no punctuation) form. |

@@ -25,12 +25,12 @@ from enum import Enum
 from threading import Timer
 from typing import Any
 
-from audio_io import AudioInput, play_wake_cue
-from events import emit, log, parse_command
-from stt import WhisperTranscriber
-from tts import PiperSpeaker
-from vad import SileroVad, VadEvent
-from wake_word import OpenWakeWordEngine
+from audio.audio_io import AudioInput, play_wake_cue
+from audio.stt import WhisperTranscriber
+from audio.tts import PiperSpeaker
+from audio.vad import SileroVad, VadEvent
+from audio.wake_word import OpenWakeWordEngine
+from ipc.events import emit, log, parse_command
 
 CAPTURE_TIMEOUT_S = 15.0
 AUDIO_QUEUE_MAX = 50
