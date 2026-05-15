@@ -251,10 +251,12 @@ nova.
 - Writer e readers migram **na mesma commit**.
 
 **Aceite:**
-- [ ] `bundle exec rake` verde.
-- [ ] Teste manual: wake → fala → resposta → janela de 30s abre →
-  silêncio expira → próximo turno exige wake.
-- [ ] Teste manual: dentro dos 30s, segundo turno sem wake funciona.
+- [x] `bundle exec rake` verde. 79 specs, 0 offenses.
+- [x] Teste manual: wake → fala → resposta → janela de 30s abre →
+  silêncio expira → próximo turno exige wake. **Verificado pelo
+  usuário.**
+- [x] Teste manual: dentro dos 30s, segundo turno sem wake funciona.
+  **Verificado pelo usuário.**
 
 ### Fase 2 — `WakeCueScheduler` (leaf, sem deps)
 

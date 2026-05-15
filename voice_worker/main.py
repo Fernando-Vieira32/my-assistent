@@ -31,6 +31,7 @@ from audio.tts import PiperSpeaker
 from audio.vad import SileroVad, VadEvent
 from audio.wake_word import OpenWakeWordEngine
 from ipc.events import emit, log, parse_command
+from state.followup_window import FollowupWindow
 
 CAPTURE_TIMEOUT_S = 15.0
 AUDIO_QUEUE_MAX = 50
@@ -53,11 +54,6 @@ NO_SPEECH_AFTER_WAKE_TIMEOUT_S = 3.0
 # recent post-pre-roll chunks so we can prepend them once VAD fires —
 # 12 chunks * 32 ms/chunk ≈ 384 ms of pre-speech context.
 LOOKBACK_BUFFER_CHUNKS = 12
-# After Jarvis finishes speaking, keep listening for this long without
-# requiring another wake word. Lets users have a natural multi-turn
-# conversation. Silence past this window returns the worker to IDLE
-# and the next turn must be summoned by saying "hey jarvis" again.
-FOLLOWUP_WINDOW_S = 30.0
 
 
 class State(Enum):
@@ -72,10 +68,6 @@ class WorkerState:
     """Operational state shared between the command processor and shutdown."""
 
     speak_thread: threading.Thread | None = None
-    # Monotonic time after which the follow-up listening window expires.
-    # Set when TTS finishes; cleared when a new utterance starts recording
-    # or when an explicit wake word fires.
-    followup_deadline: float = 0.0
 
 
 def _drain_stdin(cmd_q: "queue.Queue[dict[str, Any]]") -> None:
@@ -123,6 +115,7 @@ def _process_commands(
     cmd_q: "queue.Queue[dict[str, Any]]",
     speaker: PiperSpeaker | None,
     state: WorkerState,
+    followup_window: FollowupWindow,
 ) -> bool:
     """Drain pending commands from the queue. Returns True if shutdown
     was requested. Speak/interrupt commands are dispatched to `speaker`
@@ -144,18 +137,22 @@ def _process_commands(
             if speaker is None:
                 emit("error", phase="speak", message="tts not loaded", recoverable=True)
                 continue
-            state.speak_thread = _start_speak(text, speaker, state)
+            state.speak_thread = _start_speak(text, speaker, followup_window)
         elif action == "interrupt":
             if speaker is not None:
                 speaker.interrupt()
 
 
-def _start_speak(text: str, speaker: PiperSpeaker, state: WorkerState) -> threading.Thread:
+def _start_speak(
+    text: str,
+    speaker: PiperSpeaker,
+    followup_window: FollowupWindow,
+) -> threading.Thread:
     """Launch a daemon thread that synthesizes + plays, emitting
-    speaking_start before and speaking_end after. Opens a follow-up
-    listening window in `state.followup_deadline` so the worker can
-    continue the conversation without requiring another wake word.
-    Returns the thread so the caller can join it on shutdown."""
+    speaking_start before and speaking_end after. Arms the follow-up
+    listening window so the worker can continue the conversation
+    without requiring another wake word. Returns the thread so the
+    caller can join it on shutdown."""
     def run() -> None:
         emit("speaking_start")
         try:
@@ -163,10 +160,10 @@ def _start_speak(text: str, speaker: PiperSpeaker, state: WorkerState) -> thread
         except Exception as exc:  # noqa: BLE001
             emit("error", phase="tts", message=str(exc), recoverable=True)
             emit("speaking_end", aborted=True)
-            state.followup_deadline = time.monotonic() + FOLLOWUP_WINDOW_S
+            followup_window.arm()
             return
         emit("speaking_end", aborted=aborted)
-        state.followup_deadline = time.monotonic() + FOLLOWUP_WINDOW_S
+        followup_window.arm()
 
     thread = threading.Thread(target=run, daemon=True)
     thread.start()
@@ -215,10 +212,11 @@ def main() -> int:
     wake_at = 0.0
     speech_started_at = 0.0
     worker_state = WorkerState()
+    followup_window = FollowupWindow()
 
     try:
         while True:
-            if _process_commands(cmd_q, speaker, worker_state):
+            if _process_commands(cmd_q, speaker, worker_state, followup_window):
                 break
 
             try:
@@ -227,8 +225,8 @@ def main() -> int:
                 continue
 
             if state is State.IDLE:
-                if time.monotonic() < worker_state.followup_deadline:
-                    log(f"opening follow-up window ({FOLLOWUP_WINDOW_S:.0f}s, no wake needed)")
+                if followup_window.active():
+                    log(f"opening follow-up window ({followup_window.window_s:.0f}s, no wake needed)")
                     state = State.AWAITING_FOLLOWUP
                     capture_buffer.clear()
                     lookback_buffer.clear()
@@ -244,7 +242,7 @@ def main() -> int:
                     capture_buffer.clear()
                     lookback_buffer.clear()
                     wake_at = time.monotonic()
-                    worker_state.followup_deadline = 0.0
+                    followup_window.disarm()
                     vad.reset()
             elif state is State.AWAITING_SPEECH:
                 elapsed_since_wake = time.monotonic() - wake_at
@@ -261,7 +259,7 @@ def main() -> int:
                     capture_buffer.extend(chunk)
                     speech_started_at = time.monotonic()
                     state = State.RECORDING
-                    worker_state.followup_deadline = 0.0
+                    followup_window.disarm()
                 elif elapsed_since_wake > (WAKE_PRE_ROLL_DISCARD_S + NO_SPEECH_AFTER_WAKE_TIMEOUT_S):
                     log(f"discarding turn: no speech within {NO_SPEECH_AFTER_WAKE_TIMEOUT_S}s after wake")
                     state = State.IDLE
@@ -277,11 +275,11 @@ def main() -> int:
                     capture_buffer.extend(chunk)
                     speech_started_at = time.monotonic()
                     state = State.RECORDING
-                    worker_state.followup_deadline = 0.0
-                elif time.monotonic() >= worker_state.followup_deadline:
+                    followup_window.disarm()
+                elif followup_window.expired():
                     log("follow-up window expired; next turn needs wake word")
                     state = State.IDLE
-                    worker_state.followup_deadline = 0.0
+                    followup_window.disarm()
                     lookback_buffer.clear()
                 else:
                     lookback_buffer.append(chunk)
