@@ -48,10 +48,14 @@ class VoiceTextNormalizer
     cleaned.gsub!(/(?<!\w)\*([^*]+)\*(?!\w)/, '\1')     # *italic*
     cleaned.gsub!(/__([^_]+)__/, '\1')                  # __bold__
     cleaned.gsub!(/(?<!\w)_([^_]+)_(?!\w)/, '\1')       # _italic_
+    cleaned.gsub!(/~~([^~]+)~~/, '\1')                  # ~~strikethrough~~
     cleaned.gsub!(/^#+\s+/, "")                         # headings
+    cleaned.gsub!(/^\s*>\s*/, "")                       # blockquote line markers
     cleaned.gsub!(/^\s*[-*+]\s+/, "")                   # bullet markers
     cleaned.gsub!(/^\s*\d+\.\s+/, "")                   # ordered list markers
     cleaned.gsub!(/\[([^\]]+)\]\([^)]+\)/, '\1')        # [text](url) → text
+    cleaned.gsub!(/\*+/, "")                            # safety net: orphan asterisks the structured passes missed
+    cleaned.gsub!(/~{2,}/, "")                          # safety net: orphan strikethrough markers
     cleaned.gsub!(/[ \t]+/, " ")
     cleaned.gsub!(/\n{3,}/, "\n\n")
     cleaned.strip

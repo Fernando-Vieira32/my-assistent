@@ -14,6 +14,34 @@ RSpec.describe VoiceTextNormalizer do
       it { expect(normalizer.normalize("Chave **GPG ausente**.")).to eq("Chave GPG ausente.") }
     end
 
+    context "with an orphan opening bold marker" do
+      it { expect(normalizer.normalize("Importante **sem fechamento")).to eq("Importante sem fechamento") }
+    end
+
+    context "with an orphan closing bold marker" do
+      it { expect(normalizer.normalize("sem abertura** olá")).to eq("sem abertura olá") }
+    end
+
+    context "with a trailing bare asterisk pair" do
+      it { expect(normalizer.normalize("Algumas dicas: **")).to eq("Algumas dicas:") }
+    end
+
+    context "with triple asterisks (bold + italic)" do
+      it { expect(normalizer.normalize("***muito importante***")).to eq("muito importante") }
+    end
+
+    context "with strikethrough markers" do
+      it { expect(normalizer.normalize("Status: ~~ok~~ falhou.")).to eq("Status: ok falhou.") }
+    end
+
+    context "with orphan strikethrough markers" do
+      it { expect(normalizer.normalize("texto solto ~~ aqui")).to eq("texto solto aqui") }
+    end
+
+    context "with blockquote line markers" do
+      it { expect(normalizer.normalize("> citação\n> segunda")).to eq("citação\nsegunda") }
+    end
+
     context "with inline code backticks" do
       it { expect(normalizer.normalize("recv-keys `ABC123`")).to eq("recv-keys ABC123") }
     end
