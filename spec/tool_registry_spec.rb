@@ -28,7 +28,7 @@ RSpec.describe ToolRegistry do
   end
 
   describe "#schemas" do
-    it "returns the Ollama-shaped function schema for each tool" do
+    it do
       expect(registry.schemas).to contain_exactly(
         hash_including(type: "function", function: hash_including(name: "echo")),
         hash_including(type: "function", function: hash_including(name: "exploder"))
@@ -37,44 +37,46 @@ RSpec.describe ToolRegistry do
   end
 
   describe "#names" do
-    it "lists all registered tool names" do
-      expect(registry.names).to contain_exactly("echo", "exploder")
-    end
+    it { expect(registry.names).to contain_exactly("echo", "exploder") }
   end
 
   describe "#invoke" do
-    it "calls a tool with Hash arguments and string keys" do
-      expect(registry.invoke("echo", { "msg" => "hi" })).to eq("echo: hi")
+    context "with Hash arguments and string keys" do
+      it { expect(registry.invoke("echo", { "msg" => "hi" })).to eq("echo: hi") }
     end
 
-    it "calls a tool with Hash arguments and symbol keys" do
-      expect(registry.invoke("echo", { msg: "hi" })).to eq("echo: hi")
+    context "with Hash arguments and symbol keys" do
+      it { expect(registry.invoke("echo", { msg: "hi" })).to eq("echo: hi") }
     end
 
-    it "calls a tool with JSON string arguments" do
-      expect(registry.invoke("echo", '{"msg":"hi"}')).to eq("echo: hi")
+    context "with JSON string arguments" do
+      it { expect(registry.invoke("echo", '{"msg":"hi"}')).to eq("echo: hi") }
     end
 
-    it "calls a tool with nil arguments when the tool takes none" do
-      no_args = Class.new(Tool) do
-        tool_name "no_args"
-        tool_description "no args"
-        def call(**) = "ok"
+    context "with nil arguments on a tool that takes none" do
+      subject(:registry) { described_class.new([no_args]) }
+
+      let(:no_args) do
+        Class.new(Tool) do
+          tool_name "no_args"
+          tool_description "no args"
+          def call(**) = "ok"
+        end
       end
-      registry = described_class.new([no_args])
-      expect(registry.invoke("no_args", nil)).to eq("ok")
+
+      it { expect(registry.invoke("no_args", nil)).to eq("ok") }
     end
 
-    it "returns an error string for unknown tools" do
-      expect(registry.invoke("nope", {})).to eq("Error: unknown tool 'nope'.")
+    context "when the tool name is unknown" do
+      it { expect(registry.invoke("nope", {})).to eq("Error: unknown tool 'nope'.") }
     end
 
-    it "returns an error string when required arguments are missing" do
-      expect(registry.invoke("echo", {})).to start_with("Error: invalid arguments for 'echo':")
+    context "when required arguments are missing" do
+      it { expect(registry.invoke("echo", {})).to start_with("Error: invalid arguments for 'echo':") }
     end
 
-    it "returns an error string when the tool raises StandardError" do
-      expect(registry.invoke("exploder", {})).to eq("Error executing 'exploder': StandardError: boom")
+    context "when the tool raises StandardError" do
+      it { expect(registry.invoke("exploder", {})).to eq("Error executing 'exploder': StandardError: boom") }
     end
   end
 end

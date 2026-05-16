@@ -22,47 +22,61 @@ RSpec.describe VoiceWorker do
   end
 
   describe "#start" do
-    it "spawns the worker with PYTHONUNBUFFERED and its own pgroup" do
-      allow(spawner).to receive(:popen2e).and_return([stdin, StringIO.new, wait_thr])
-      worker.start
-      expect(spawner).to have_received(:popen2e).with(
-        hash_including("PYTHONUNBUFFERED" => "1", "FOO" => "bar"),
-        python_bin, "-u", script,
-        pgroup: true
-      )
+    context "with valid python binary and worker script" do
+      before do
+        allow(spawner).to receive(:popen2e).and_return([stdin, StringIO.new, wait_thr])
+        worker.start
+      end
+
+      it do
+        expect(spawner).to have_received(:popen2e).with(
+          hash_including("PYTHONUNBUFFERED" => "1", "FOO" => "bar"),
+          python_bin, "-u", script,
+          pgroup: true
+        )
+      end
     end
 
-    it "raises when the python binary is missing" do
-      allow(File).to receive(:executable?).with(python_bin).and_return(false)
-      expect { worker.start }.to raise_error(/Python binary not found/)
+    context "when the python binary is missing" do
+      before { allow(File).to receive(:executable?).with(python_bin).and_return(false) }
+
+      it { expect { worker.start }.to raise_error(/Python binary not found/) }
     end
 
-    it "raises when the worker script is missing" do
-      allow(File).to receive(:exist?).with(script).and_return(false)
-      expect { worker.start }.to raise_error(/Worker script not found/)
+    context "when the worker script is missing" do
+      before { allow(File).to receive(:exist?).with(script).and_return(false) }
+
+      it { expect { worker.start }.to raise_error(/Worker script not found/) }
     end
   end
 
   describe "#each_event" do
-    it "parses NDJSON events, skipping comments, blanks, and malformed lines" do
-      events_text = <<~NDJSON
-        {"event":"ready","tts":"piper"}
-        # loading models
+    context "with NDJSON containing comments, blanks, and malformed lines" do
+      def events_text
+        <<~NDJSON
+          {"event":"ready","tts":"piper"}
+          # loading models
 
-        garbage not json
-        {"event":"wake","score":0.9}
-      NDJSON
-      allow(spawner).to receive(:popen2e).and_return([stdin, StringIO.new(events_text), wait_thr])
-      worker.start
+          garbage not json
+          {"event":"wake","score":0.9}
+        NDJSON
+      end
 
-      events = []
-      worker.each_event { |evt| events << evt }
-      expect(events).to eq(
-        [
-          { "event" => "ready", "tts" => "piper" },
-          { "event" => "wake", "score" => 0.9 }
-        ]
-      )
+      before do
+        allow(spawner).to receive(:popen2e).and_return([stdin, StringIO.new(events_text), wait_thr])
+        worker.start
+      end
+
+      it do
+        collected = []
+        worker.each_event { |evt| collected << evt }
+        expect(collected).to eq(
+          [
+            { "event" => "ready", "tts" => "piper" },
+            { "event" => "wake", "score" => 0.9 }
+          ]
+        )
+      end
     end
   end
 
@@ -72,19 +86,22 @@ RSpec.describe VoiceWorker do
       worker.start
     end
 
-    it "#speak writes a speak command with the text" do
-      worker.speak("olá")
-      expect(JSON.parse(stdin.string.lines.first)).to eq("action" => "speak", "text" => "olá")
+    describe "#speak" do
+      before { worker.speak("olá") }
+
+      it { expect(JSON.parse(stdin.string.lines.first)).to eq("action" => "speak", "text" => "olá") }
     end
 
-    it "#interrupt writes an interrupt command" do
-      worker.interrupt
-      expect(JSON.parse(stdin.string.lines.first)).to eq("action" => "interrupt")
+    describe "#interrupt" do
+      before { worker.interrupt }
+
+      it { expect(JSON.parse(stdin.string.lines.first)).to eq("action" => "interrupt") }
     end
 
-    it "swallows IOError / EPIPE if the worker died" do
-      stdin.close
-      expect { worker.speak("oi") }.not_to raise_error
+    context "when the worker stdin is closed" do
+      before { stdin.close }
+
+      it { expect { worker.speak("oi") }.not_to raise_error }
     end
   end
 end
