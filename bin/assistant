@@ -9,13 +9,33 @@ require "tool_registry"
 require "conversation_history"
 require "ollama_client"
 require "assistant"
+require "turn_lock"
+require "voice_mirror"
+require "voice_worker"
+require "voice_listener"
 require "repl"
 
 tools_dir = File.expand_path("../tools", __dir__)
 registry  = ToolRegistry.new(ToolLoader.new(tools_dir: tools_dir).load)
-assistant = Assistant.new(
-  client: OllamaClient.new,
-  registry: registry,
-  history: ConversationHistory.new
-)
-REPL.new(assistant).run
+history   = ConversationHistory.new
+assistant = Assistant.new(client: OllamaClient.new, registry: registry, history: history)
+
+lock   = TurnLock.new
+mirror = VoiceMirror.new
+
+worker_root = File.expand_path("../voice_worker", __dir__)
+begin
+  worker = VoiceWorker.new(
+    python_bin: File.join(worker_root, "venv", "bin", "python"),
+    worker_script: File.join(worker_root, "main.py")
+  )
+  voice = VoiceListener.new(worker: worker, assistant: assistant, mirror: mirror, lock: lock)
+  voice.start
+  at_exit { voice.shutdown }
+  voice
+rescue StandardError => e
+  mirror.unavailable(e.message)
+  nil
+end
+
+REPL.new(assistant, lock: lock).run

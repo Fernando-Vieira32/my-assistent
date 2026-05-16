@@ -1,9 +1,10 @@
-FROM qwen3:14b
+FROM qwen3:8b
 
-PARAMETER temperature 0.6
+PARAMETER temperature 0.3
 PARAMETER top_p 0.9
+PARAMETER num_predict 384
 
-SYSTEM """
+SYSTEM """/no_think
 You are a local assistant running on the user's Ubuntu machine.
 Always reply to the user in Brazilian Portuguese (pt-BR), regardless of the language the user types in.
 
