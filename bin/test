@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Run the full test suite: RuboCop + RSpec + pytest.
+#
+# Usage:
+#   bin/test           # run everything
+#   bin/test ruby      # skip pytest
+#   bin/test python    # skip RuboCop and RSpec
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+PROJECT_ROOT="$(pwd)"
+PYTEST_BIN="$PROJECT_ROOT/voice_worker/venv/bin/pytest"
+
+target="${1:-all}"
+
+section() {
+  printf "\n\033[1;34m== %s ==\033[0m\n" "$1"
+}
+
+run_ruby() {
+  section "RuboCop"
+  bundle exec rubocop
+
+  section "RSpec"
+  bundle exec rspec
+}
+
+run_python() {
+  if [ ! -x "$PYTEST_BIN" ]; then
+    section "pytest"
+    printf "skipped — pytest not installed in voice_worker/venv.\n"
+    printf "install with: voice_worker/venv/bin/pip install -r voice_worker/requirements-dev.txt\n"
+    return 0
+  fi
+
+  section "pytest"
+  (cd voice_worker && venv/bin/pytest)
+}
+
+case "$target" in
+  all)    run_ruby;   run_python ;;
+  ruby)   run_ruby ;;
+  python) run_python ;;
+  *)
+    echo "Unknown target: $target. Use 'all', 'ruby', or 'python'." >&2
+    exit 64
+    ;;
+esac
+
+section "All tests passed"
